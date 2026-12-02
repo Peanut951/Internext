@@ -2388,7 +2388,9 @@ export default async function handler(
       page,
       pageSize,
       pageCount: Math.ceil(catalog.items.length / pageSize),
-      items: catalog.items.slice(start, start + pageSize),
+      items: wantsMergedProducts
+        ? catalog.items.slice(start, start + pageSize)
+        : catalog.items.slice(start, start + pageSize).map(applyCatalogContentOverride),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to load Alloys catalog feed.";

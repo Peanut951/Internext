@@ -1,4 +1,5 @@
 import { normalizeCatalogProducts } from "@/lib/catalogQuality";
+import { applyCatalogContentOverrides } from "../../shared/catalog-content-overrides.js";
 import { searchCatalogProducts } from "@/lib/catalogSearch";
 import { dedupeCatalogProductsByIdentity } from "../../shared/catalog-product-identity.js";
 import {
@@ -357,7 +358,7 @@ const readCachedProducts = () => {
       return null;
     }
 
-    return cached.products.filter((product) => isVisibleCatalogProduct(product));
+    return applyCatalogContentOverrides(cached.products.filter((product) => isVisibleCatalogProduct(product)));
   } catch {
     window.localStorage.removeItem(CATALOG_CACHE_KEY);
     return null;
