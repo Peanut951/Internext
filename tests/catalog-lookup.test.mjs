@@ -30,6 +30,31 @@ test("exact product lookup returns only the current supplier product", async () 
   assert.equal(Object.hasOwn(body, "items"), false);
 });
 
+test("browse lookups do not wait for the live Leader feed", async (t) => {
+  delete globalThis.__internextBrowseCatalogCache;
+  const originalFeedUrl = process.env.LEADER_DATA_FEED_URL;
+  const originalFetch = globalThis.fetch;
+  const feedUrl = "https://leader-feed.test/catalogue";
+  process.env.LEADER_DATA_FEED_URL = feedUrl;
+  let feedCalls = 0;
+  t.mock.method(globalThis, "fetch", (url, ...args) => {
+    if (url === feedUrl) {
+      feedCalls += 1;
+      throw new Error("Live supplier feed unavailable.");
+    }
+    return originalFetch(url, ...args);
+  });
+  try {
+    const { status, body } = await request("/api/catalog/live?view=search&q=CPGI29M&pageSize=3");
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.items[0].code, "CPGI29M");
+    assert.equal(feedCalls, 0);
+  } finally {
+    if (originalFeedUrl === undefined) delete process.env.LEADER_DATA_FEED_URL;
+    else process.env.LEADER_DATA_FEED_URL = originalFeedUrl;
+  }
+});
+
 test("expired 4C products remain discoverable only as non-purchasable quotes", async () => {
   const { status, body } = await request("/api/catalog/live?view=product&code=4C-016.008.0001");
   assert.equal(status, 200);

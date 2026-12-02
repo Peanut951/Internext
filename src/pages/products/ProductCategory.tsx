@@ -9,7 +9,7 @@ import { getOptionalProductImage, handleProductImageError } from "@/lib/productI
 import { buildProductDisplayTitle } from "@/lib/productTitles";
 import { getCatalogSummaryText } from "@/lib/catalogQuality";
 import { MIN_CATALOG_SEARCH_LENGTH, searchCatalogProducts } from "@/lib/catalogSearch";
-import { loadCatalogProducts, loadCatalogProductsFast } from "@/lib/liveCatalog";
+import { loadCatalogPreview, loadCatalogProducts, loadCatalogProductsFast } from "@/lib/liveCatalog";
 import { extractProductSpecHighlights } from "@/lib/productSpecs";
 import { useAuthSession } from "@/hooks/use-auth-session";
 import {
@@ -829,6 +829,7 @@ const ProductCategory = () => {
   const [featuredRankings, setFeaturedRankings] = useState<Record<string, Record<string, number>>>({});
   const [loading, setLoading] = useState(true);
   const [liveRefreshing, setLiveRefreshing] = useState(true);
+  const [usingPreview, setUsingPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
@@ -843,36 +844,42 @@ const ProductCategory = () => {
 
   useEffect(() => {
     let isMounted = true;
+    let refreshTimer: number | undefined;
+    fetch("/data/alloys-featured-rankings.json")
+      .then(async (response) => response.ok ? await response.json() as FeaturedRankingsResponse : null)
+      .then((data) => {
+        if (isMounted && data) setFeaturedRankings(data.rankings || {});
+      })
+      .catch(() => undefined);
     const loadProducts = async () => {
       try {
         setLiveRefreshing(true);
-        const [initialProducts, featuredResponse] = await Promise.all([
-          loadCatalogProductsFast() as Promise<CatalogProduct[]>,
-          fetch("/data/alloys-featured-rankings.json"),
-        ]);
+        let preview = true;
+        const initialProducts = await loadCatalogPreview().catch(() => {
+          preview = false;
+          return loadCatalogProductsFast();
+        });
+        if (!isMounted) return;
+        setProducts(initialProducts as CatalogProduct[]);
+        setUsingPreview(preview);
+        setLoading(false);
+        setError(null);
 
-        const featuredData = featuredResponse.ok
-          ? ((await featuredResponse.json()) as FeaturedRankingsResponse)
-          : { rankings: {} };
-        if (isMounted) {
-          setProducts(initialProducts);
-          setFeaturedRankings(featuredData.rankings || {});
-          setLoading(false);
-          setError(null);
-        }
-
-        loadCatalogProducts()
-          .then((catalogProducts) => {
-            if (!isMounted) return;
-            setProducts(catalogProducts as CatalogProduct[]);
-            setError(null);
-          })
-          .catch(() => {
-            // Keep the verified build snapshot visible when a live refresh fails.
-          })
-          .finally(() => {
-            if (isMounted) setLiveRefreshing(false);
-          });
+        refreshTimer = window.setTimeout(() => {
+          loadCatalogProducts()
+            .then((catalogProducts) => {
+              if (!isMounted) return;
+              setProducts(catalogProducts as CatalogProduct[]);
+              setUsingPreview(false);
+              setError(null);
+            })
+            .catch(() => {
+              // Keep the verified build snapshot visible when a live refresh fails.
+            })
+            .finally(() => {
+              if (isMounted) setLiveRefreshing(false);
+            });
+        }, 500);
       } catch (err) {
         if (isMounted) {
           setError(err instanceof Error ? err.message : "Unable to load products.");
@@ -885,12 +892,13 @@ const ProductCategory = () => {
     loadProducts();
     return () => {
       isMounted = false;
+      window.clearTimeout(refreshTimer);
     };
   }, []);
 
   const verifiedProducts = useMemo(
-    () => (liveRefreshing ? products.filter(hasVerifiedProductPrice) : products),
-    [liveRefreshing, products],
+    () => (liveRefreshing && !usingPreview ? products.filter(hasVerifiedProductPrice) : products),
+    [liveRefreshing, products, usingPreview],
   );
 
   const categorizedProducts = useMemo(() => {
@@ -1643,7 +1651,7 @@ const ProductCategory = () => {
                               >
                                 <Link to="/cart">View Cart</Link>
                               </Button>
-                            ) : (
+                            ) : usingPreview ? null : (
                               <Button
                                 variant="default"
                                 size="sm"

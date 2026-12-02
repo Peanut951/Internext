@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isCurrentFourCProduct } from "../shared/four-c-catalog-freshness.js";
 import { applyCatalogContentOverride } from "../shared/catalog-content-overrides.js";
+import { buildCatalogPreview, serializeProductPreview } from "./lib/catalog-preview.mjs";
 import { buildOptimizedProductTitle } from "../shared/product-title-policy.js";
 import { mergeAlloysLivePricing } from "./lib/alloys-live-feed.mjs";
 import { filterTangibleCatalogProducts } from "./lib/product-classification.mjs";
@@ -325,6 +326,7 @@ const createProductHtml = (template, product, relatedProducts = []) => {
     `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
     image ? `<meta name="twitter:image" content="${escapeHtml(image)}" />` : "",
     `<script type="application/ld+json">${JSON.stringify(structuredData).replace(/</g, "\\u003c")}</script>`,
+    `<script id="internext-product-preview" type="application/json">${serializeProductPreview(product)}</script>`,
   ]
     .filter(Boolean)
     .join("\n    ");
@@ -333,7 +335,7 @@ const createProductHtml = (template, product, relatedProducts = []) => {
     '<nav aria-label="Breadcrumb"><a href="/">Home</a> / <a href="/products">Products</a></nav>',
     `<p style="font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:#2d79a8">${escapeHtml(product.manufacturer || "Internext")}</p>`,
     `<h1>${escapeHtml(titleText)}</h1>`,
-    image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(titleText)}" style="max-width:480px;width:100%;height:auto;object-fit:contain" />` : "",
+    image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(titleText)}" fetchpriority="high" style="max-width:480px;width:100%;height:auto;object-fit:contain" />` : "",
     product.price
       ? `<p><strong>${escapeHtml(formatAud(product.price))} Inc GST</strong></p>`
       : product.quoteRequired
@@ -460,6 +462,12 @@ for (const product of products) {
     uniqueProducts.set(code, { ...product, code });
   }
 }
+
+fs.mkdirSync(path.join(distDir, "data"), { recursive: true });
+fs.writeFileSync(
+  path.join(distDir, "data", "catalog-preview.json"),
+  JSON.stringify(Array.from(uniqueProducts.values(), (product) => buildCatalogPreview(product))),
+);
 
 const productsByBrand = new Map();
 for (const product of uniqueProducts.values()) {

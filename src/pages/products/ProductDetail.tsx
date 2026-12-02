@@ -15,7 +15,10 @@ import {
   clearCatalogProductsCache,
   loadCartCatalogProducts,
   loadCatalogProductByCode,
+  loadProductPreview,
+  readProductPreview,
   searchCatalogProductsPage,
+  type CatalogProductWithLive,
 } from "@/lib/liveCatalog";
 import { extractProductSpecHighlights } from "@/lib/productSpecs";
 import { useAuthSession } from "@/hooks/use-auth-session";
@@ -134,8 +137,9 @@ const getSupplierSourceLabel = (value: CatalogProduct["supplierSource"]) => {
 const hasCustomerPrice = (product?: CatalogProduct | null) =>
   typeof product?.price === "number" && Number.isFinite(product.price) && product.price > 0;
 
-const hideSnapshotStock = (product: CatalogProduct): CatalogProduct => ({
+const hideSnapshotStock = (product: CatalogProductWithLive): CatalogProduct => ({
   ...product,
+  rrp: product.rrp ?? null,
   availabilityText: "Checking live availability...",
   stockQuantity: undefined,
   stockByWarehouse: undefined,
@@ -929,9 +933,12 @@ const ProductDetail = () => {
   const navigate = useNavigate();
   const productCode = code || "";
 
-  const [loading, setLoading] = useState(true);
+  const [product, setProduct] = useState<CatalogProduct | null>(() => {
+    const preview = readProductPreview(productCode);
+    return preview ? hideSnapshotStock(preview) : null;
+  });
+  const [loading, setLoading] = useState(() => !product);
   const [error, setError] = useState<string | null>(null);
-  const [product, setProduct] = useState<CatalogProduct | null>(null);
   const [allProducts, setAllProducts] = useState<CatalogProduct[]>([]);
   const [isLivePriceReady, setIsLivePriceReady] = useState(false);
   const [hasCheckedFullCatalog, setHasCheckedFullCatalog] = useState(false);
@@ -981,27 +988,32 @@ const ProductDetail = () => {
 
   useEffect(() => {
     let isMounted = true;
+    const controller = new AbortController();
     let recommendationsTimer: number | undefined;
+    const embeddedPreview = readProductPreview(productCode);
     setIsInCart(isProductInStoredCart(productCode));
     setIsLivePriceReady(false);
-    setHasCheckedFullCatalog(false);
-    setLoading(true);
+    setHasCheckedFullCatalog(Boolean(embeddedPreview));
+    setLoading(!embeddedPreview);
     setError(null);
-    setProduct(null);
+    setProduct(embeddedPreview ? hideSnapshotStock(embeddedPreview) : null);
     setAllProducts([]);
     const loadProduct = async () => {
       try {
-        const found = await loadCatalogProductByCode(productCode) as CatalogProduct | null;
+        const preview = embeddedPreview || await loadProductPreview(productCode, controller.signal);
+        if (!isMounted) return;
+        const result = preview || await loadCatalogProductByCode(productCode, controller.signal);
         if (!isMounted) {
           return;
         }
 
-        setProduct(found ? hideSnapshotStock(found) : null);
+        const found = result ? hideSnapshotStock(result) : null;
+        setProduct(found);
         setIsLivePriceReady(false);
         setHasCheckedFullCatalog(true);
         setLoading(false);
         if (found) {
-          void loadCartCatalogProducts([found.code])
+          void loadCartCatalogProducts([found.code], controller.signal)
             .then((liveProducts) => {
               if (!isMounted) return;
               const liveProduct = liveProducts[0] as CatalogProduct | undefined;
@@ -1027,7 +1039,7 @@ const ProductDetail = () => {
           const query = [safeText(found.manufacturer), seriesToken || descriptionToken].filter(Boolean).join(" ");
           recommendationsTimer = window.setTimeout(() => {
             if (query.length < 2) return;
-            searchCatalogProductsPage(query, 1, 50)
+            searchCatalogProductsPage(query, 1, 50, controller.signal)
               .then(({ items }) => {
                 if (isMounted) setAllProducts(items as CatalogProduct[]);
               })
@@ -1046,6 +1058,7 @@ const ProductDetail = () => {
     loadProduct();
     return () => {
       isMounted = false;
+      controller.abort();
       window.clearTimeout(recommendationsTimer);
     };
   }, [productCode]);
@@ -1667,6 +1680,7 @@ const ProductDetail = () => {
                             alt={productName}
                             className="h-full w-full object-contain"
                             loading="eager"
+                            fetchPriority="high"
                             decoding="async"
                             onError={handleActiveImageError}
                           />
@@ -1961,7 +1975,11 @@ const ProductDetail = () => {
                           </Button>
                         ) : (
                           <Button className="w-full" onClick={addToCart} disabled={!isLivePriceReady}>
-                            {isLivePriceReady ? "Add to Cart" : "Unavailable"}
+                            {isLivePriceReady
+                              ? "Add to Cart"
+                              : product.availabilityText === "Checking live availability..."
+                                ? "Checking price and stock..."
+                                : "Unavailable"}
                           </Button>
                         )}
 

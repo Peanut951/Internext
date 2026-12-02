@@ -1901,13 +1901,17 @@ const loadLiveCatalogItemsUncached = async (
   }
 };
 
-const loadStaticCatalogProducts = async () => {
+const loadStaticCatalogProducts = async (snapshotItems?: LiveCatalogItem[]) => {
   const catalogPath = join(process.cwd(), "public", "data", "catalog-products.json");
   const raw = await readFile(catalogPath, "utf8");
   const staticProducts = JSON.parse(raw) as StaticCatalogProduct[];
   const [leaderProducts, fourCProducts, quoteProducts] = await Promise.all([
-    loadLeaderCatalogProducts(),
-    loadFourCCatalogProducts(),
+    snapshotItems
+      ? snapshotItems.filter((item) => item.supplierSource === "leader")
+      : loadLeaderCatalogProducts(),
+    snapshotItems
+      ? snapshotItems.filter((item) => item.supplierSource === "4cabling")
+      : loadFourCCatalogProducts(),
     loadSupplierQuoteCatalogProducts(),
   ]);
   const existingKeys = new Set(staticProducts.flatMap(getProductKeys));
@@ -1918,7 +1922,11 @@ const loadStaticCatalogProducts = async () => {
   const fourCOnlyProducts = fourCProducts.filter((product) =>
     getProductKeys(product).every((key) => !currentKeys.has(key)),
   );
-  const currentProducts = [...staticProducts, ...leaderOnlyProducts, ...fourCOnlyProducts];
+  const currentProducts: StaticCatalogProduct[] = [
+    ...staticProducts,
+    ...leaderOnlyProducts,
+    ...fourCOnlyProducts,
+  ];
   const quoteProductKeys = new Set(quoteProducts.flatMap(getProductKeys));
   const productsWithoutQuoteCollisions = currentProducts.filter((product) =>
     getProductKeys(product).every((key) => !quoteProductKeys.has(key)),
@@ -1991,9 +1999,16 @@ const loadMergedCatalogProductsUncached = async (
   let publicPriceFloors: Map<string, number>;
 
   try {
+    // Browse against one verified snapshot; don't wait for a supplier feed just
+    // to find descriptions which will be joined back to the same snapshot.
+    const liveCatalogPromise = options?.persistedSnapshot
+      ? loadPersistedVerifiedCatalog()
+      : loadLiveCatalogItems(options);
     [staticProducts, liveCatalog, stockOverrides, shippingMeasurementOverrides, sourcedShippingMeasurements, publicPriceFloors] = await Promise.all([
-      loadStaticCatalogProducts(),
-      options?.persistedSnapshot ? loadPersistedVerifiedCatalog() : loadLiveCatalogItems(options),
+      options?.persistedSnapshot
+        ? liveCatalogPromise.then(({ items }) => loadStaticCatalogProducts(items))
+        : loadStaticCatalogProducts(),
+      liveCatalogPromise,
       fetchStockOverrides({ strict: options?.refreshStockOverrides }),
       fetchShippingMeasurementOverrides(),
       loadSourcedShippingMeasurements(),
@@ -2060,6 +2075,7 @@ const loadMergedCatalogProductsUncached = async (
         ? {
             ...product,
             code: live.code,
+            description: product.description || live.name,
             price: live.price,
             priceText: live.priceText,
             resellerPrice: live.resellerPrice,

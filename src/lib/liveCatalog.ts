@@ -139,6 +139,49 @@ const CATALOG_CACHE_KEY = "internext-live-catalog-products-v8";
 const CATALOG_CACHE_MS = 15 * 60 * 1000;
 const CATALOG_PAGE_SIZE = 500;
 const CATALOG_PAGE_CONCURRENCY = 4;
+const SEARCH_API_TIMEOUT_MS = 1500;
+let searchApiRetryAt = 0;
+let catalogPreviewPromise: Promise<CatalogProductWithLive[]> | undefined;
+
+export const loadCatalogPreview = () => {
+  catalogPreviewPromise ??= fetch("/data/catalog-preview.json")
+    .then(async (response) => {
+      if (!response.ok) throw new Error("Catalogue preview unavailable.");
+      const products = await response.json() as CatalogProductWithLive[];
+      if (!Array.isArray(products) || products.length === 0) throw new Error("Catalogue preview unavailable.");
+      return products.filter((product) => isVisibleCatalogProduct(product));
+    })
+    .catch((error) => {
+      catalogPreviewPromise = undefined;
+      throw error;
+    });
+  return catalogPreviewPromise;
+};
+
+export const readProductPreview = (code: string, source: Document = document) => {
+  try {
+    const json = source.getElementById("internext-product-preview")?.textContent;
+    if (!json) return null;
+    const product = JSON.parse(json) as CatalogProductWithLive;
+    if (product.code?.toLowerCase() !== code.trim().toLowerCase()) return null;
+    return isVisibleCatalogProduct(product) ? normalizeCatalogProducts([product])[0] || null : null;
+  } catch {
+    return null;
+  }
+};
+
+export const loadProductPreview = async (code: string, signal: AbortSignal) => {
+  try {
+    const response = await fetch(`/products/item/${encodeURIComponent(code)}`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SEARCH_API_TIMEOUT_MS)]),
+    });
+    if (!response.ok) return null;
+    const source = new DOMParser().parseFromString(await response.text(), "text/html");
+    return readProductPreview(code, source);
+  } catch {
+    return null;
+  }
+};
 
 export const loadCatalogProductByCode = async (code: string, signal?: AbortSignal) => {
   try {
@@ -158,27 +201,39 @@ export const loadCatalogProductByCode = async (code: string, signal?: AbortSigna
 };
 
 export const searchCatalogProductsPage = async (query: string, page = 1, pageSize = 16, signal?: AbortSignal) => {
-  try {
-    const params = new URLSearchParams({ view: "search", q: query, page: String(page), pageSize: String(pageSize) });
-    const response = await fetch(`/api/catalog/live?${params}`, { signal });
-    if (!response.ok) throw new Error(`Product search returned ${response.status}.`);
-    const data = await response.json() as { items?: CatalogProductWithLive[]; count?: number; page?: number };
-    if (!Array.isArray(data.items) || !Number.isInteger(data.count) || data.page !== page) {
-      throw new Error("Product search returned an invalid response.");
+  let apiError: unknown;
+  if (Date.now() >= searchApiRetryAt) {
+    const timeout = AbortSignal.timeout(SEARCH_API_TIMEOUT_MS);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    try {
+      const params = new URLSearchParams({ view: "search", q: query, page: String(page), pageSize: String(pageSize) });
+      const response = await fetch(`/api/catalog/live?${params}`, { signal: requestSignal });
+      if (!response.ok) throw new Error(`Product search returned ${response.status}.`);
+      const data = await response.json() as { items?: CatalogProductWithLive[]; count?: number; page?: number };
+      if (!Array.isArray(data.items) || !Number.isInteger(data.count) || data.page !== page) {
+        throw new Error("Product search returned an invalid response.");
+      }
+      return {
+        items: normalizeCatalogProducts(data.items).filter((product) => isVisibleCatalogProduct(product)),
+        count: data.count as number,
+      };
+    } catch (error) {
+      signal?.throwIfAborted();
+      apiError = error;
     }
-    return {
-      items: normalizeCatalogProducts(data.items).filter((product) => isVisibleCatalogProduct(product)),
-      count: data.count as number,
-    };
-  } catch (error) {
-    if (!import.meta.env.DEV || signal?.aborted) throw error;
-    const products = await loadCatalogProductsFast();
-    const matches = searchCatalogProducts(products, query);
-    return {
-      items: matches.slice((page - 1) * pageSize, page * pageSize).map(({ product }) => product),
-      count: matches.length,
-    };
   }
+
+  const products = await loadCatalogPreview().catch((error) => {
+    if (import.meta.env.DEV && !signal?.aborted) return loadCatalogProductsFast();
+    throw apiError || error;
+  });
+  signal?.throwIfAborted();
+  if (apiError) searchApiRetryAt = Date.now() + 30_000;
+  const matches = searchCatalogProducts(products, query);
+  return {
+    items: matches.slice((page - 1) * pageSize, page * pageSize).map(({ product }) => product),
+    count: matches.length,
+  };
 };
 
 export const loadCartCatalogProducts = async (codes: string[], signal?: AbortSignal) => {
