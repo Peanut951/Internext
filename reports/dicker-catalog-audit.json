@@ -1,0 +1,71 @@
+{
+  "checkedAt": "2026-12-16T02:53:23.499Z",
+  "feedRows": 85656,
+  "distinctStockCodes": 85656,
+  "vendors": 129,
+  "websiteListings": 20846,
+  "websiteSnapshotUpdatedAt": "2026-12-02T00:46:00.091Z",
+  "websiteSources": {
+    "4cabling": 4335,
+    "leader": 11318,
+    "alloys": 5193
+  },
+  "feedTypes": {
+    "StockedItem": 81702,
+    "BundledItem": 3825,
+    "SpecialItem": 129
+  },
+  "feedStatuses": {
+    "A": 85165,
+    "T": 490,
+    "N": 1
+  },
+  "feedStock": {
+    "placeholder_999999999": 51947,
+    "zero": 24552,
+    "positive": 9157
+  },
+  "matchResults": {
+    "no_mpn_match_found": 81903,
+    "exact_brand_and_mpn": 3173,
+    "mpn_only_brand_review": 563,
+    "mpn_format_review": 17
+  },
+  "duplicateBrandMpnRows": 312,
+  "missingIdentityRows": 0,
+  "missingOrNonPositiveDealerCost": 0,
+  "missingOrNonPositiveRrp": 7,
+  "shortlistWithNoExactOrCloseMpn": 5287,
+  "exactRowsStockCompared": 3131,
+  "exactRowsWithDifferentSupplierStock": 2159,
+  "exactRowsDickerInStockWebsiteZero": 256,
+  "exactRowsWithPublicPriceBelowDickerCostBeforeOtherCosts": 109,
+  "distinctWebsiteListingsExactMatched": 3171,
+  "dickerInStockExamples": [
+    {
+      "brand": "KYOCERA",
+      "mpn": "1102YK3AU0",
+      "websiteCode": "KYMA3500CIX"
+    },
+    {
+      "brand": "KYOCERA",
+      "mpn": "110C0W3AU0",
+      "websiteCode": "KYPA5500X"
+    },
+    {
+      "brand": "KYOCERA",
+      "mpn": "110C1D3AU0",
+      "websiteCode": "KYMA4000WIFX"
+    },
+    {
+      "brand": "LENOVO",
+      "mpn": "12X2S00004",
+      "websiteCode": "IPL-COREG2"
+    },
+    {
+      "brand": "LENOVO",
+      "mpn": "13DM005QAU",
+      "websiteCode": "SYLEN-N50S-U716512G6"
+    }
+  ]
+}
