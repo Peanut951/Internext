@@ -9,7 +9,7 @@ import {
   validateCheckoutPayload,
 } from "./_shared.js";
 import { getSessionFromRequest } from "../auth/_shared.js";
-import { loadMergedCatalogProducts } from "../catalog/live.js";
+import { loadPurchaseProducts } from "../catalog/live.js";
 import { getStandardShippingService } from "../../shared/shipping-policy.js";
 import {
   calculateGrossProfitConversionValue,
@@ -47,6 +47,14 @@ type RequestBody = {
     price: number | null;
     priceText?: string;
     stockQuantity?: number;
+    supplierCode?: string;
+    weightKg?: number | null;
+    heightCm?: number | null;
+    widthCm?: number | null;
+    depthCm?: number | null;
+    measurementSource?: string;
+    measurementSourceReference?: string;
+    measurementConfidence?: string;
   }>;
   shipping?: {
     name?: string;
@@ -271,10 +279,7 @@ const verifyCheckoutItems = async (
   submittedItems: NonNullable<RequestBody["items"]>,
   role?: string,
 ) => {
-  const catalog = await loadMergedCatalogProducts({
-    forceRefresh: true,
-    refreshStockOverrides: true,
-  });
+  const catalog = await loadPurchaseProducts(submittedItems.map(item => item.code));
   const productsByKey = new Map<string, (typeof catalog.items)[number]>();
   for (const product of catalog.items) {
     for (const key of getCatalogProductKeys(product)) {

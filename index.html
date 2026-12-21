@@ -8,7 +8,9 @@
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
 
-      gtag('config', 'G-45E9SWHH1N');
+      const analyticsLocation = new URL(location.href);
+      analyticsLocation.searchParams.delete('session_id');
+      gtag('config', 'G-45E9SWHH1N', { page_location: analyticsLocation.href });
     </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

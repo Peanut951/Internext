@@ -23,7 +23,7 @@ import {
 import { extractProductSpecHighlights } from "@/lib/productSpecs";
 import { useAuthSession } from "@/hooks/use-auth-session";
 import { formatAud, getCartPricedProduct } from "@/lib/pricing";
-import { trackAddToCart } from "@/lib/analytics";
+import { trackAddToCart, trackShoppingStep } from "@/lib/analytics";
 import { getCartItems, saveCartItems, toCartProduct, type CartItem } from "@/lib/orderManagement";
 import { useToast } from "@/hooks/use-toast";
 import { buildProductDisplayTitle, getProductMpnForTitle } from "@/lib/productTitles";
@@ -940,7 +940,6 @@ const ProductDetail = () => {
   const [loading, setLoading] = useState(() => !product);
   const [error, setError] = useState<string | null>(null);
   const [allProducts, setAllProducts] = useState<CatalogProduct[]>([]);
-  const [isLivePriceReady, setIsLivePriceReady] = useState(false);
   const [hasCheckedFullCatalog, setHasCheckedFullCatalog] = useState(false);
   const [qty, setQty] = useState(1);
   const [isInCart, setIsInCart] = useState(false);
@@ -992,7 +991,6 @@ const ProductDetail = () => {
     let recommendationsTimer: number | undefined;
     const embeddedPreview = readProductPreview(productCode);
     setIsInCart(isProductInStoredCart(productCode));
-    setIsLivePriceReady(false);
     setHasCheckedFullCatalog(Boolean(embeddedPreview));
     setLoading(!embeddedPreview);
     setError(null);
@@ -1009,26 +1007,27 @@ const ProductDetail = () => {
 
         const found = result ? hideSnapshotStock(result) : null;
         setProduct(found);
-        setIsLivePriceReady(false);
         setHasCheckedFullCatalog(true);
         setLoading(false);
         if (found) {
+          trackShoppingStep("view_item", {
+            items: [{ item_id: found.code, item_name: found.description, item_brand: found.manufacturer }],
+          });
           void loadCartCatalogProducts([found.code], controller.signal)
             .then((liveProducts) => {
               if (!isMounted) return;
               const liveProduct = liveProducts[0] as CatalogProduct | undefined;
               if (!liveProduct) {
+                trackShoppingStep("stock_check_failed", { stage: "not_found" });
                 setProduct((current) => current ? markLiveStockUnavailable(current) : current);
-                setIsLivePriceReady(false);
                 return;
               }
               setProduct(liveProduct);
-              setIsLivePriceReady(hasCustomerPrice(liveProduct));
             })
             .catch(() => {
               if (isMounted) {
+                trackShoppingStep("stock_check_failed", { stage: "lookup" });
                 setProduct((current) => current ? markLiveStockUnavailable(current) : current);
-                setIsLivePriceReady(false);
               }
             });
 
@@ -1279,8 +1278,12 @@ const ProductDetail = () => {
     };
   }, [availability, fullDescriptionBlocks, fullDescriptionParagraphs, galleryImages, product, productBrand, productCodeLabel, productName]);
 
+  const canAddToCart = product && !product.quoteRequired &&
+    hasCustomerPrice(getCartPricedProduct(product, session?.role)) &&
+    (product.availabilityText === "Checking live availability..." || (product.stockQuantity ?? 0) >= qty);
+
   const addToCart = () => {
-    if (!product) {
+    if (!product || !canAddToCart) {
       return;
     }
 
@@ -1973,13 +1976,11 @@ const ProductDetail = () => {
                           <Button className="w-full" asChild>
                             <Link to="/cart">View Cart</Link>
                           </Button>
+                        ) : product.availabilityText === "Live availability temporarily unavailable" ? (
+                          <Button className="w-full" onClick={() => window.location.reload()}>Retry price and stock check</Button>
                         ) : (
-                          <Button className="w-full" onClick={addToCart} disabled={!isLivePriceReady}>
-                            {isLivePriceReady
-                              ? "Add to Cart"
-                              : product.availabilityText === "Checking live availability..."
-                                ? "Checking price and stock..."
-                                : "Unavailable"}
+                          <Button className="w-full" onClick={addToCart} disabled={!canAddToCart}>
+                            {canAddToCart ? "Add to Cart" : product.stockQuantity === 0 ? "Out of stock" : "Unavailable"}
                           </Button>
                         )}
 

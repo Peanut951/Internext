@@ -3,6 +3,8 @@ import { readEnv, sendJson } from "../checkout/_shared.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
+import { getCache, waitUntil } from "@vercel/functions";
+import { isRecent, publishSnapshot, readSnapshot } from "./_purchaseCache.js";
 import {
   isCurrentFourCProduct,
   isVisibleCatalogProduct,
@@ -1277,7 +1279,7 @@ const applyStockOverrideToProduct = <
 };
 
 const removeAppliedStockOverrides = <T extends MergedCatalogItem>(product: T): T => {
-  const currentStock = product.stockByWarehouse || {};
+  const currentStock: Partial<LiveCatalogItem["stockByWarehouse"]> = product.stockByWarehouse || {};
   const recordedAdjustments = currentStock.adminAdjustments || {};
   const adjustments: Record<string, number> = Object.keys(recordedAdjustments).length > 0
     ? { ...recordedAdjustments }
@@ -1477,10 +1479,10 @@ const deleteStockOverride = async (input: {
   };
 };
 
-const loadLeaderCatalogProducts = async () => {
+const loadLeaderCatalogProducts = async (refresh = false) => {
   const cached = globalCatalogCache.__internextLeaderCatalogProductsCache;
   const now = Date.now();
-  if (cached && cached.expiresAt > now) {
+  if (!refresh && cached && cached.expiresAt > now) {
     return cached.products;
   }
 
@@ -1488,7 +1490,7 @@ const loadLeaderCatalogProducts = async () => {
     return globalCatalogCache.__internextLeaderCatalogProductsPromise;
   }
 
-  const loadPromise = loadLeaderCatalogProductsUncached(cached, now);
+  const loadPromise = loadLeaderCatalogProductsUncached(cached, now, refresh);
   globalCatalogCache.__internextLeaderCatalogProductsPromise = loadPromise;
 
   try {
@@ -1503,6 +1505,7 @@ const loadLeaderCatalogProducts = async () => {
 const loadLeaderCatalogProductsUncached = async (
   cached: typeof globalCatalogCache.__internextLeaderCatalogProductsCache,
   now: number,
+  refresh: boolean,
 ) => {
   const cacheMs = getServerCatalogCacheMs();
   const staleMs = getServerCatalogStaleMs();
@@ -1514,6 +1517,7 @@ const loadLeaderCatalogProductsUncached = async (
 
     if (feedUrl) {
       const response = await fetch(feedUrl, {
+        signal: AbortSignal.timeout(45_000),
         headers: {
           Accept: "application/zip,text/csv,text/plain,*/*",
         },
@@ -1583,6 +1587,11 @@ const loadLeaderCatalogProductsUncached = async (
 
     return products;
   } catch (error) {
+    if (refresh && feedUrl) {
+      // Don't stamp an expired Leader feed as freshly verified for payment.
+      const local = await readFile(join(process.cwd(), "public", "data", "local-stock-products.json"), "utf8");
+      return (JSON.parse(local) as LeaderCatalogProduct[]).filter(product => !isLeaderPdfExcluded(product));
+    }
     if (cached && cached.staleUntil > now) {
       return cached.products;
     }
@@ -1690,7 +1699,7 @@ const createFourCLiveCatalogItem = (product: FourCCatalogProduct): LiveCatalogIt
   gtin: getProductGtin(product),
 });
 
-const getComparablePrice = (item: LiveCatalogItem) =>
+const getComparablePrice = (item: LiveCatalogItem | MergedCatalogItem) =>
   item.resellerPrice ?? item.price ?? 0;
 
 const chooseHigherPricedCatalogItem = <T extends LiveCatalogItem | MergedCatalogItem>(current: T | undefined, next: T) => {
@@ -1793,7 +1802,7 @@ export const loadLiveCatalogItems = async (options?: { forceRefresh?: boolean })
     return globalCatalogCache.__internextLiveCatalogPromise;
   }
 
-  const loadPromise = loadLiveCatalogItemsUncached(cached, now);
+  const loadPromise = loadLiveCatalogItemsUncached(cached, now, options?.forceRefresh);
   if (!options?.forceRefresh) {
     globalCatalogCache.__internextLiveCatalogPromise = loadPromise;
   }
@@ -1810,14 +1819,20 @@ export const loadLiveCatalogItems = async (options?: { forceRefresh?: boolean })
 const loadLiveCatalogItemsUncached = async (
   cached: typeof globalCatalogCache.__internextLiveCatalogCache,
   now: number,
+  refresh = false,
 ): Promise<LiveCatalogResult> => {
+  const feedUrl = readEnv("ALLOYS_CATALOG_XML_FEED_URL") || readEnv("ALLOYS_CATALOG_FEED_URL");
+  // Overlap the two supplier downloads on a cold start.
+  const alloys = feedUrl ? fetch(feedUrl, {
+    signal: AbortSignal.timeout(45_000),
+    headers: { Accept: "application/xml,text/xml,text/csv,text/plain,*/*" },
+  }).then(response => response.ok ? response.text() : null).catch(() => null) : null;
   const [leaderProducts, fourCProducts] = await Promise.all([
-    loadLeaderCatalogProducts(),
+    loadLeaderCatalogProducts(refresh),
     loadFourCCatalogProducts(),
   ]);
   const leaderItems = leaderProducts.map(createLeaderLiveCatalogItem);
   const fourCItems = fourCProducts.map(createFourCLiveCatalogItem);
-  const feedUrl = readEnv("ALLOYS_CATALOG_XML_FEED_URL") || readEnv("ALLOYS_CATALOG_FEED_URL");
   if (!feedUrl) {
     if (cached && cached.staleUntil > now) {
       const items = cached.items.filter((item) => isCurrentFourCProduct(item));
@@ -1834,17 +1849,8 @@ const loadLiveCatalogItemsUncached = async (
   }
 
   try {
-    const response = await fetch(feedUrl, {
-      headers: {
-        Accept: "application/xml,text/xml,text/csv,text/plain,*/*",
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Alloys feed returned ${response.status}.`);
-    }
-
-    const feedText = await response.text();
+    const feedText = await alloys;
+    if (!feedText) throw new Error("Alloys feed unavailable.");
     const alloysItems = feedText.trim().startsWith("<")
       ? parseLiveCatalogXml(feedText)
       : parseLiveCatalog(feedText);
@@ -1862,7 +1868,7 @@ const loadLiveCatalogItemsUncached = async (
       .filter((item) =>
         isTangibleCatalogProduct(item as unknown as Record<string, unknown>),
       );
-    const updatedAt = new Date().toISOString();
+    const updatedAt = new Date(now).toISOString();
     const source = leaderItems.length > 0 || fourCItems.length > 0
       ? "combined"
       : feedText.trim().startsWith("<") ? "xml" : "csv";
@@ -2075,7 +2081,7 @@ const loadMergedCatalogProductsUncached = async (
         ? {
             ...product,
             code: live.code,
-            description: product.description || live.name,
+            description: String(product.description || live.name),
             price: live.price,
             priceText: live.priceText,
             resellerPrice: live.resellerPrice,
@@ -2181,7 +2187,7 @@ const loadMergedCatalogProductsUncached = async (
   };
   if (options?.persistedSnapshot) {
     globalCatalogCache.__internextBrowseCatalogCache = cacheEntry;
-  } else {
+  } else if (!liveCatalog.stale) {
     globalCatalogCache.__internextMergedCatalogCache = cacheEntry;
   }
 
@@ -2190,6 +2196,7 @@ const loadMergedCatalogProductsUncached = async (
     count: items.length,
     source: liveCatalog.source,
     cached: false,
+    stale: liveCatalog.stale,
     items,
   };
 };
@@ -2205,6 +2212,48 @@ export const loadMergedCatalogProducts = async (options?: {
     count: items.length,
     items,
   };
+};
+
+const purchaseCache = getCache({ namespace: "internext-purchase-" + (process.env.VERCEL_DEPLOYMENT_ID || "local") });
+let purchaseRefresh: Promise<MergedCatalogResult> | undefined;
+
+const refreshPurchaseCatalog = () => {
+  if (!purchaseRefresh) {
+    purchaseRefresh = loadSupplierMergedCatalogProducts({ forceRefresh: true, refreshStockOverrides: true })
+      .then(catalog => {
+        if (catalog.stale || !isRecent(catalog.updatedAt)) {
+          throw new Error("Live stock could not be confirmed.");
+        }
+        waitUntil(publishSnapshot(purchaseCache, catalog).catch(() => {
+          console.warn("Purchase snapshot cache write failed.");
+        }));
+        return catalog;
+      })
+      .finally(() => { purchaseRefresh = undefined; });
+  }
+  return purchaseRefresh;
+};
+
+// Refresh during browsing, before the five-minute purchase window expires.
+const warmPurchaseCatalog = async () => {
+  const current = await readSnapshot(purchaseCache, []);
+  if (!current || !isRecent(current.updatedAt, Date.now(), 150_000)) await refreshPurchaseCatalog();
+};
+
+export const loadPurchaseProducts = async (codes: string[]) => {
+  const current = await readSnapshot<MergedCatalogItem>(purchaseCache, codes).catch(() => null);
+  const catalog = current ?? await refreshPurchaseCatalog();
+  if (current && !isRecent(current.updatedAt, Date.now(), 150_000)) {
+    waitUntil(refreshPurchaseCatalog().catch(() => console.warn("Stock prefetch failed.")));
+  }
+  const keys = new Set(codes.map(code => code.trim().toLowerCase()));
+  const selected = catalog.items.filter(item =>
+    getProductKeys(item).some(key => keys.has(key)) && isVisibleCatalogProduct(item),
+  );
+  // Never reuse a previous customer's price adjustment or a cached admin adjustment.
+  const items = await applyCompetitorPriceAdjustments(await refreshStockOverridesOnMergedCatalog(selected));
+  if (!isRecent(catalog.updatedAt)) throw new Error("Stock check expired. Please retry.");
+  return { updatedAt: catalog.updatedAt, count: items.length, items };
 };
 
 const loadBrowseCatalogProducts = async () => {
@@ -2330,7 +2379,12 @@ export default async function handler(
       view === "product" ||
       view === "search" ||
       (view === "products" && !forceRefresh && !refreshStockOverrides);
-    const catalog = wantsMergedProducts
+    if (usesBrowseSnapshot && page === 1 && (readEnv("ALLOYS_CATALOG_XML_FEED_URL") || readEnv("ALLOYS_CATALOG_FEED_URL"))) {
+      waitUntil(warmPurchaseCatalog().catch(() => console.warn("Stock prefetch failed.")));
+    }
+    const catalog = view === "cart" && refreshStockOverrides && !forceRefresh
+      ? await loadPurchaseProducts(requestedCodes)
+      : wantsMergedProducts
       ? usesBrowseSnapshot
         ? await loadBrowseCatalogProducts()
         : await loadMergedCatalogProducts({ forceRefresh, refreshStockOverrides })
@@ -2341,7 +2395,7 @@ export default async function handler(
     const competitorPricingActive = getCompetitorPricingMode() === "active";
     res.setHeader(
       "Cache-Control",
-      forceRefresh || refreshStockOverrides
+      forceRefresh || refreshStockOverrides || view === "cart"
         ? "no-store, no-cache, must-revalidate"
         : view === "search" || view === "product"
           ? "s-maxage=120, stale-while-revalidate=60"

@@ -6,57 +6,12 @@ import { Input } from "@/components/ui/input";
 import PortalNav from "@/components/auth/PortalNav";
 import { useAuthSession } from "@/hooks/use-auth-session";
 import { CartItem, getCartItems, saveCartItems } from "@/lib/orderManagement";
-import { loadCartCatalogProducts } from "@/lib/liveCatalog";
+import { refreshCartItems } from "@/lib/refreshCartItems";
 import { getOptionalProductImage, handleProductImageError } from "@/lib/productImages";
 import { formatStoredPrice, formatStoredTotal } from "@/lib/pricing";
 import { ArrowLeft, CheckCircle2, ShieldCheck, ShoppingCart, Trash2, Truck } from "lucide-react";
 import { trackCheckoutStarted } from "@/lib/analytics";
 
-const refreshCartStock = async (items: CartItem[]) => {
-  if (items.length === 0) {
-    return items;
-  }
-
-  const liveProducts = await loadCartCatalogProducts(
-    items.flatMap((item) => [item.code, item.supplierCode || ""]),
-  );
-  const liveByCode = new Map(
-    liveProducts.flatMap((product) =>
-      [product.code, product.supplierCode]
-        .map((value) => value?.trim().toLowerCase())
-        .filter((value): value is string => Boolean(value))
-        .map((key) => [key, product] as const),
-    ),
-  );
-
-  return items.map((item) => {
-    const live = [item.code, item.supplierCode]
-      .map((value) => value?.trim().toLowerCase())
-      .filter((value): value is string => Boolean(value))
-      .map((key) => liveByCode.get(key))
-      .find(Boolean);
-
-    return live
-      ? {
-          ...item,
-          availabilityText: live.availabilityText,
-          etaDate: live.etaDate,
-          etaStatus: live.etaStatus,
-          longDescription: live.longDescription,
-          stockQuantity: live.stockQuantity,
-          weightKg: live.weightKg,
-          heightCm: live.heightCm,
-          widthCm: live.widthCm,
-          depthCm: live.depthCm,
-          measurementSource: live.measurementSource,
-          measurementSourceReference: live.measurementSourceReference,
-          measurementConfidence: live.measurementConfidence,
-          measurementUpdatedAt: live.measurementUpdatedAt,
-          measurementOverride: live.measurementOverride,
-        }
-      : item;
-  });
-};
 
 const getOutOfStockEtaMessage = (item: CartItem) => {
   const etaDate = item.etaDate?.trim();
@@ -85,7 +40,7 @@ const Cart = () => {
     setItems(storedItems);
 
     let isActive = true;
-    void refreshCartStock(storedItems)
+    void refreshCartItems(storedItems, session?.role)
       .then((updatedItems) => {
         if (!isActive) {
           return;
@@ -101,7 +56,7 @@ const Cart = () => {
     return () => {
       isActive = false;
     };
-  }, []);
+  }, [session?.role]);
 
   const setAndPersist = (next: CartItem[]) => {
     setItems(next);

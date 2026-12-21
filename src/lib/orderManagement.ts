@@ -350,7 +350,6 @@ const normalizeOrderRecord = (order: Omit<OrderRecord, "reseller"> & Partial<Ord
   const customer: CheckoutCustomer = {
     firstName: "",
     lastName: "",
-    email: "",
     phone: "",
     address1: "",
     suburb: "",

@@ -83,9 +83,11 @@ export const trackPageView = (path: string) => {
   }
 
   try {
+    const location = new URL(window.location.href);
+    location.searchParams.delete("session_id");
     window.gtag("event", "page_view", {
       page_path: path,
-      page_location: window.location.href,
+      page_location: location.href,
       page_title: document.title,
     });
   } catch {
@@ -95,7 +97,7 @@ export const trackPageView = (path: string) => {
 
 const trackEvent = (eventName: string, params: Record<string, unknown> = {}) => {
   if (typeof window === "undefined" || !GOOGLE_ANALYTICS_ID || !window.gtag) {
-    return;
+    return false;
   }
 
   try {
@@ -103,8 +105,10 @@ const trackEvent = (eventName: string, params: Record<string, unknown> = {}) => 
       currency: "AUD",
       ...params,
     });
+    return true;
   } catch {
     // Analytics should never interrupt shopping actions.
+    return false;
   }
 };
 
@@ -127,6 +131,13 @@ export const trackCheckoutStarted = (params: { value: number; items: AnalyticsIt
   trackEvent("begin_checkout", params);
 };
 
+export const trackShoppingStep = (
+  event: "view_item" | "stock_check_failed" | "add_shipping_info" | "stripe_redirect" | "checkout_error" | "checkout_cancelled",
+  params: { items?: AnalyticsItem[]; value?: number; shipping_tier?: string; stage?: string } = {},
+) => trackEvent(event, params);
+
+const reportedPurchases = new Set<string>();
+
 export const trackPurchase = (params: {
   transactionId: string;
   value: number;
@@ -136,15 +147,32 @@ export const trackPurchase = (params: {
   tax: number;
   items: AnalyticsItem[];
 }) => {
+  const id = params.transactionId.trim();
+  if (!id || !Number.isFinite(params.value) || params.value <= 0 || reportedPurchases.has(id)) return;
+  const key = "internext-reported-purchases";
+  let recent: string[] = [];
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(key) || "[]");
+    if (Array.isArray(stored)) recent = stored;
+    if (recent.includes(id)) return;
+  } catch {
+    // Private browsing may disable storage. GA4 can also deduplicate on transaction_id.
+  }
   const purchaseParams = {
-    transaction_id: params.transactionId,
+    transaction_id: id,
     value: params.value,
     shipping: params.shipping,
     tax: params.tax,
     items: params.items,
   };
 
-  trackEvent("purchase", purchaseParams);
+  if (!trackEvent("purchase", purchaseParams)) return;
+  reportedPurchases.add(id);
+  try {
+    window.localStorage.setItem(key, JSON.stringify([...recent.slice(-99), id]));
+  } catch {
+    // Storage must not interrupt payment completion.
+  }
   trackPurchaseConversion({
     transactionId: params.transactionId,
     value: params.conversionValue,

@@ -1,3 +1,4 @@
+import { getGoogleAvailability as getAvailability } from "../../shared/google-availability.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadMergedCatalogProducts } from "../catalog/live.js";
@@ -454,27 +455,6 @@ const loadGoogleImageOverrides = async () => {
   }
 };
 
-const getAvailability = (product: {
-  stockQuantity?: number | null;
-  price?: number | null;
-  availabilityText?: string | null;
-  etaDate?: string | null;
-}) => {
-  if (product.price === null || product.price === undefined) {
-    return "out_of_stock";
-  }
-
-  if (typeof product.stockQuantity === "number" && product.stockQuantity <= 0 && getAvailabilityDate(product)) {
-    return "backorder";
-  }
-
-  if (/available to order|in stock/i.test(product.availabilityText || "")) {
-    return "in_stock";
-  }
-
-  return (product.stockQuantity || 0) > 0 ? "in_stock" : "out_of_stock";
-};
-
 const buildShoppingDescription = (product: {
   code?: string | null;
   supplierCode?: string | null;
@@ -611,26 +591,25 @@ const getPrice = (value: unknown) =>
 const optionalTag = (name: string, value: string | null) =>
   value ? `      <${name}>${escapeXml(value)}</${name}>` : null;
 
-const getAvailabilityDate = (product: { etaDate?: string | null }) => {
-  const raw = String(product.etaDate || "").trim();
-  const dmy = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (dmy) {
-    const [, day, month, year] = dmy;
-    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}T00:00+1000`;
+export const supplementalFeed = (ids: string[], items: Array<{
+  code: string; price?: number | null; stockQuantity?: number | null; quoteRequired?: boolean;
+}>) => {
+  const byCode = new Map(items.map(item => [item.code, item]));
+  const lines = ["id\tprice\tavailability"];
+  for (const id of ids) {
+    if (!id || /[\r\n\t]/.test(id)) continue;
+    const product = byCode.get(id);
+    const price = product && !product.quoteRequired ? getPrice(product.price) : "";
+    const availability = product && price ? getAvailability(product) : "out_of_stock";
+    lines.push([id, price, availability].join("\t"));
   }
-
-  const iso = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (iso) {
-    const [, year, month, day] = iso;
-    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}T00:00+1000`;
-  }
-
-  return "";
+  return lines.join("\n") + "\n";
 };
 
 export default async function handler(
   req: {
     method?: string;
+    url?: string;
   },
   res: {
     statusCode?: number;
@@ -642,6 +621,24 @@ export default async function handler(
     res.statusCode = 405;
     res.setHeader("Content-Type", "text/plain");
     res.end("Method not allowed");
+    return;
+  }
+
+  if (new URL(req.url || "/", SITE_URL).searchParams.get("feed") === "stock") {
+    try {
+      const ids = JSON.parse(await readFile(join(process.cwd(), "public", "data", "google-feed-ids.json"), "utf8"));
+      const catalog = await loadMergedCatalogProducts({ refreshStockOverrides: true });
+      if (!ids.length || catalog.stale || !catalog.items.length) throw new Error("No fresh catalogue.");
+      const body = supplementalFeed(ids, catalog.items);
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "text/tab-separated-values; charset=utf-8");
+      res.setHeader("Cache-Control", "s-maxage=300");
+      res.end(body);
+    } catch {
+      res.statusCode = 503;
+      res.setHeader("Cache-Control", "no-store");
+      res.end("Unable to verify current catalogue.");
+    }
     return;
   }
 
@@ -683,7 +680,6 @@ export default async function handler(
     const mpn = getProductMpn(product);
     const gtin = getProductGtin(product);
     const availability = getAvailability(product);
-    const availabilityDate = availability === "backorder" ? getAvailabilityDate(product) : "";
     const productType = getProductType(product);
     const shippingTags = [
       "      <g:shipping>",
@@ -706,7 +702,6 @@ export default async function handler(
       `      <g:image_link>${escapeXml(image)}</g:image_link>`,
       ...additionalImages.map((additionalImage) => `      <g:additional_image_link>${escapeXml(additionalImage)}</g:additional_image_link>`),
       `      <g:availability>${availability}</g:availability>`,
-      optionalTag("g:availability_date", availabilityDate) || "",
       `      <g:price>${escapeXml(price)}</g:price>`,
       "      <g:condition>new</g:condition>",
       `      <g:brand>${escapeXml(product.manufacturer || "Internext")}</g:brand>`,

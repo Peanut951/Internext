@@ -18,11 +18,11 @@ import {
   saveCartItems,
 } from "@/lib/orderManagement";
 import { getOptionalProductImage, handleProductImageError } from "@/lib/productImages";
-import { loadCartCatalogProducts } from "@/lib/liveCatalog";
+import { refreshCartItems } from "@/lib/refreshCartItems";
 import { formatStoredPrice, formatStoredTotal } from "@/lib/pricing";
 import { ArrowLeft, CheckCircle2, AlertTriangle, LockKeyhole, MailCheck, ShieldCheck, Truck } from "lucide-react";
 import { useAuthSession } from "@/hooks/use-auth-session";
-import { trackPurchase, trackPurchaseConversion } from "@/lib/analytics";
+import { trackPurchase, trackShoppingStep } from "@/lib/analytics";
 import { hasCompletedFirstOrderOnDevice, markFirstOrderCompletedOnDevice } from "@/lib/firstOrderPromo";
 import { getStandardShippingService } from "../../../shared/shipping-policy.js";
 
@@ -374,53 +374,6 @@ const markSessionHandled = (sessionId: string) => {
   );
 };
 
-const mergeLiveShippingMeasurements = async (items: CartItem[]) => {
-  if (items.length === 0) {
-    return items;
-  }
-
-  const liveProducts = await loadCartCatalogProducts(
-    items.flatMap((item) => [item.code, item.supplierCode || ""]),
-  );
-  const liveByCode = new Map(
-    liveProducts.flatMap((product) =>
-      [product.code, product.supplierCode]
-        .map((value) => value?.trim().toLowerCase())
-        .filter((value): value is string => Boolean(value))
-        .map((key) => [key, product] as const),
-    ),
-  );
-
-  return items.map((item) => {
-    const live = [item.code, item.supplierCode]
-      .map((value) => value?.trim().toLowerCase())
-      .filter((value): value is string => Boolean(value))
-      .map((key) => liveByCode.get(key))
-      .find(Boolean);
-
-    if (!live) {
-      return item;
-    }
-
-    return {
-      ...item,
-      availabilityText: live.availabilityText,
-      etaDate: live.etaDate,
-      etaStatus: live.etaStatus,
-      longDescription: live.longDescription,
-      stockQuantity: live.stockQuantity,
-      weightKg: live.weightKg,
-      heightCm: live.heightCm,
-      widthCm: live.widthCm,
-      depthCm: live.depthCm,
-      measurementSource: live.measurementSource,
-      measurementSourceReference: live.measurementSourceReference,
-      measurementConfidence: live.measurementConfidence,
-      measurementUpdatedAt: live.measurementUpdatedAt,
-      measurementOverride: live.measurementOverride,
-    };
-  });
-};
 
 const getOutOfStockEtaMessage = (item: CartItem) => {
   const etaDate = item.etaDate?.trim();
@@ -566,13 +519,15 @@ const Checkout = () => {
   const [firstOrderDiscountChecked, setFirstOrderDiscountChecked] = useState(false);
   const finalizingPaymentSessionRef = useRef<string | null>(null);
   const { session } = useAuthSession();
+  const returningFromPayment = new URLSearchParams(location.search).get("checkout") === "success";
 
   useEffect(() => {
+    if (returningFromPayment || placedOrder) return;
     const storedItems = getCartItems();
     setCartItems(storedItems);
 
     let isActive = true;
-    void mergeLiveShippingMeasurements(storedItems)
+    void refreshCartItems(storedItems, session?.role)
       .then((updatedItems) => {
         if (!isActive) {
           return;
@@ -593,7 +548,7 @@ const Checkout = () => {
     return () => {
       isActive = false;
     };
-  }, []);
+  }, [returningFromPayment, placedOrder, session?.role]);
 
   useEffect(() => {
     let isActive = true;
@@ -794,6 +749,7 @@ const Checkout = () => {
 
   useEffect(() => {
     if (checkoutState === "cancelled") {
+      trackShoppingStep("checkout_cancelled");
       setPaymentStateMessage("Payment was cancelled. Your checkout details are still here if you want to try again.");
     } else {
       setPaymentStateMessage(null);
@@ -836,32 +792,54 @@ const Checkout = () => {
           message?: string;
           invoicePayment?: boolean;
           invoiceMarkedPaid?: boolean;
+          paymentStatus?: string;
+          currency?: string;
           orderNumber?: string;
           amountTotal?: number;
           conversionValue?: number | null;
           conversionValueBasis?: string;
         };
-        if (!confirmResponse.ok) {
+        if (!confirmResponse.ok || confirmPayload.paymentStatus !== "paid") {
+          trackShoppingStep("checkout_error", { stage: "payment_confirmation" });
           throw new Error(confirmPayload.message || "Unable to verify the Stripe payment.");
         }
 
         const draft = readCheckoutDraft();
-        if (!draft) {
-          if (confirmPayload.invoicePayment && confirmPayload.invoiceMarkedPaid) {
-            trackPurchaseConversion({
-              transactionId: confirmPayload.orderNumber || checkoutSessionId,
-              value: confirmPayload.conversionValue ?? null,
-              basis: confirmPayload.conversionValueBasis,
-            });
-            markSessionHandled(checkoutSessionId);
-            markFirstOrderCompletedOnDevice();
-            setPaymentStateMessage(
-              `Payment received for invoice ${confirmPayload.orderNumber || ""}. Internext has marked the invoice as paid.`,
-            );
-            navigate("/checkout", { replace: true });
-            return;
-          }
-
+        const matchingDraft = !confirmPayload.invoicePayment && draft?.orderNumber === confirmPayload.orderNumber
+          ? draft : null;
+        // Report the verified payment even if order storage or notification later fails.
+        if (confirmPayload.orderNumber && confirmPayload.currency?.toLowerCase() === "aud" &&
+            typeof confirmPayload.amountTotal === "number") {
+          const paid = confirmPayload.amountTotal / 100;
+          const shipping = matchingDraft?.shipping?.price ?? 0;
+          const items = (matchingDraft?.items ?? []).map((item) => ({
+            item_id: item.code,
+            item_name: item.description,
+            item_brand: item.manufacturer,
+            price: getDiscountedUnitPrice(item.price ?? 0, matchingDraft?.discount?.rate ?? 0),
+            quantity: item.qty,
+          }));
+          trackPurchase({
+            transactionId: confirmPayload.orderNumber,
+            value: paid,
+            conversionValue: confirmPayload.conversionValue ?? null,
+            conversionValueBasis: confirmPayload.conversionValueBasis,
+            shipping,
+            tax: matchingDraft ? normalizeMoney(Math.max(0, paid - shipping -
+              items.reduce((sum, item) => sum + item.price * item.quantity, 0))) : 0,
+            items,
+          });
+        }
+        if (confirmPayload.invoicePayment && confirmPayload.invoiceMarkedPaid) {
+          markSessionHandled(checkoutSessionId);
+          markFirstOrderCompletedOnDevice();
+          setPaymentStateMessage(
+            `Payment received for invoice ${confirmPayload.orderNumber || ""}. Internext has marked the invoice as paid.`,
+          );
+          navigate("/checkout", { replace: true });
+          return;
+        }
+        if (!draft || !matchingDraft) {
           throw new Error(
             "Payment completed, but the local checkout draft is missing. Contact us with your payment receipt.",
           );
@@ -882,24 +860,6 @@ const Checkout = () => {
         markSessionHandled(checkoutSessionId);
         markFirstOrderCompletedOnDevice();
         clearCheckoutDraft();
-        trackPurchase({
-          transactionId: order.orderNumber,
-          value:
-            typeof confirmPayload.amountTotal === "number"
-              ? confirmPayload.amountTotal / 100
-              : order.totalKnownValue,
-          conversionValue: confirmPayload.conversionValue ?? null,
-          conversionValueBasis: confirmPayload.conversionValueBasis,
-          shipping: order.shippingTotal,
-          tax: order.gstAmount,
-          items: order.items.map((item) => ({
-            item_id: item.code,
-            item_name: item.description,
-            item_brand: item.manufacturer,
-            price: item.price || 0,
-            quantity: item.qty,
-          })),
-        });
         setPaymentStateMessage("Payment received and order recorded. Sending confirmation email...");
         const notificationMessage = await sendOrderNotification(order);
 
@@ -1032,6 +992,11 @@ const Checkout = () => {
       };
 
       saveCheckoutDraft(checkoutDraft);
+      trackShoppingStep("add_shipping_info", {
+        shipping_tier: STANDARD_SHIPPING.name,
+        value: normalizeMoney(subtotal - firstOrderDiscountTotal),
+        items: cartItems.map(item => ({ item_id: item.code, item_name: item.description, quantity: item.qty })),
+      });
       const response = await fetch("/api/checkout/create-session", {
         method: "POST",
         headers: {
@@ -1106,8 +1071,10 @@ const Checkout = () => {
             : undefined,
       });
 
+      trackShoppingStep("stripe_redirect");
       window.location.assign(payload.url);
     } catch (submitError) {
+      trackShoppingStep("checkout_error", { stage: "start_payment" });
       setError(
         submitError instanceof Error ? submitError.message : "Unable to start secure payment.",
       );
@@ -1208,7 +1175,7 @@ const Checkout = () => {
                   </div>
                   <div className="flex items-start gap-2">
                     <Truck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                    <span>Freight is calculated from your postcode and cart dimensions.</span>
+                    <span>Standard shipping is {STANDARD_SHIPPING.priceText} including GST.</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />

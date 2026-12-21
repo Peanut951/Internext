@@ -1,3 +1,4 @@
+import { getGoogleAvailability as getAvailability } from "../shared/google-availability.js";
 import fs from "node:fs";
 import path from "node:path";
 import { isCurrentFourCProduct } from "../shared/four-c-catalog-freshness.js";
@@ -695,13 +696,6 @@ const hasExcessiveCapitalization = (title) => {
 const getPrice = (value) =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? `${value.toFixed(2)} AUD` : "";
 
-const getAvailability = (product) => {
-  if (product.price === null || product.price === undefined) return "out_of_stock";
-  if (typeof product.stockQuantity === "number" && product.stockQuantity <= 0 && getAvailabilityDate(product)) return "backorder";
-  if (/available to order|in stock/i.test(product.availabilityText || "")) return "in_stock";
-  return typeof product.stockQuantity === "number" && product.stockQuantity <= 0 ? "out_of_stock" : "in_stock";
-};
-
 const hasCompleteShippingMeasurements = (product) =>
   [product.weightKg, product.heightCm, product.widthCm, product.depthCm]
     .every((value) => Number.isFinite(Number(value)) && Number(value) > 0);
@@ -722,23 +716,6 @@ const getPaidCampaignPriceBand = (product) => {
 };
 
 const optionalTag = (name, value) => (value ? `      <${name}>${escapeXml(value)}</${name}>` : null);
-
-const getAvailabilityDate = (product) => {
-  const raw = String(product.etaDate || "").trim();
-  const dmy = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (dmy) {
-    const [, day, month, year] = dmy;
-    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}T00:00+1000`;
-  }
-
-  const iso = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (iso) {
-    const [, year, month, day] = iso;
-    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}T00:00+1000`;
-  }
-
-  return "";
-};
 
 const getProductKeys = (product) =>
   [product.code, product.supplierCode]
@@ -1003,7 +980,6 @@ const items = products.map((product) => {
   const mpn = getProductMpn(product);
   const gtin = getProductGtin(product);
   const availability = getAvailability(product);
-  const availabilityDate = availability === "backorder" ? getAvailabilityDate(product) : "";
   const productType = getProductType(product);
   const shippingTags = [
     "      <g:shipping>",
@@ -1026,7 +1002,6 @@ const items = products.map((product) => {
     `      <g:image_link>${escapeXml(image)}</g:image_link>`,
     ...additionalImages.map((additionalImage) => `      <g:additional_image_link>${escapeXml(additionalImage)}</g:additional_image_link>`),
     `      <g:availability>${availability}</g:availability>`,
-    optionalTag("g:availability_date", availabilityDate) || "",
     `      <g:price>${escapeXml(getPrice(product.price))}</g:price>`,
     "      <g:condition>new</g:condition>",
     `      <g:brand>${escapeXml(product.manufacturer || "Internext")}</g:brand>`,
@@ -1061,4 +1036,5 @@ const xml = [
 ].join("\n");
 
 fs.writeFileSync(outputPath, xml);
+fs.writeFileSync(path.join(dataDir, "google-feed-ids.json"), JSON.stringify(products.map(product => product.code)));
 console.log(`Generated ${products.length} Google product feed items.`);

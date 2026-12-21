@@ -4,6 +4,7 @@ import { build } from "esbuild";
 
 const bundle = await build({
   entryPoints: ["api/catalog/live.ts"],
+  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(process.cwd() + '/package.json');" },
   bundle: true,
   platform: "node",
   format: "esm",

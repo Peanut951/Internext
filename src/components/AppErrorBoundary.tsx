@@ -57,7 +57,9 @@ class AppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
 
 const RouteErrorBoundary = ({ children }: BoundaryProps) => {
   const location = useLocation();
-  return <AppErrorBoundary key={`${location.pathname}${location.search}`}>{children}</AppErrorBoundary>;
+  // Removing Stripe's return parameters must not unmount the paid order confirmation.
+  const key = location.pathname === "/checkout" ? location.pathname : location.pathname + location.search;
+  return <AppErrorBoundary key={key}>{children}</AppErrorBoundary>;
 };
 
 export default RouteErrorBoundary;
