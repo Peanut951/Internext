@@ -1,7 +1,6 @@
 import { type SyntheticEvent, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import Layout from "@/components/layout/Layout";
-import { DeliveryWindow } from "@/components/products/DeliveryWindow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import ProductPrice from "@/components/products/ProductPrice";
@@ -54,8 +53,6 @@ type CatalogProduct = {
   upc?: string;
   barcode?: string;
   availabilityText?: string;
-  etaDate?: string;
-  etaStatus?: string;
   liveCatalogError?: string;
   stockQuantity?: number;
   stockByWarehouse?: {
@@ -375,10 +372,16 @@ const getAdminStockAdjustmentSummary = (product?: CatalogProduct | null) => {
   } admin adjustment ${Math.abs(adjustment).toLocaleString("en-AU")} = ${getWarehouseStockQuantity(product, stockLocation).toLocaleString("en-AU")} shown for that location.`;
 };
 
+const getProductAvailabilityLabel = (product: Pick<CatalogProduct, "availabilityText" | "stockQuantity">) => {
+  const status = safeText(product.availabilityText);
+  if (typeof product.stockQuantity !== "number" || /^(check availability|contact us for availability information)$/i.test(status)) {
+    return status;
+  }
+  return product.stockQuantity > 0 ? "In Stock" : "Out of stock";
+};
+
 const getAvailabilityRows = (product: CatalogProduct) => {
-  const availabilityText = safeText(product.availabilityText);
-  const etaDate = safeText(product.etaDate);
-  const etaStatus = safeText(product.etaStatus);
+  const availabilityText = getProductAvailabilityLabel(product);
   const rows = [
     availabilityText
       ? { label: "Status", value: availabilityText }
@@ -404,34 +407,17 @@ const getAvailabilityRows = (product: CatalogProduct) => {
     getInternextStockQuantity(product) > 0
       ? { label: "Internext Warehouse", value: getInternextStockQuantity(product).toLocaleString("en-AU") }
       : null,
-    etaDate
-      ? { label: "Next ETA", value: etaDate }
-      : null,
-    etaStatus && etaStatus !== availabilityText && etaStatus !== etaDate
-      ? { label: "ETA Status", value: etaStatus }
-      : null,
   ];
 
   return rows.filter((row): row is { label: string; value: string } => Boolean(row));
 };
 
 const getStockSummary = (product: CatalogProduct) => {
-  const etaDate = safeText(product.etaDate);
-  const etaStatus = safeText(product.etaStatus);
   if (typeof product.stockQuantity === "number") {
     if (product.stockQuantity > 0) {
       return `${product.stockQuantity.toLocaleString("en-AU")} available across warehouse stock`;
     }
-
-    if (etaDate) {
-      return `Currently out of stock. Next ETA ${etaDate}`;
-    }
-
-    if (etaStatus && !/^(check availability|in stock)$/i.test(etaStatus)) {
-      return `Currently out of stock. ${etaStatus}`;
-    }
-
-    return "Currently out of stock. Call 1300 U R NEXT (1300 876 398) for ETA";
+    return "Currently out of stock. Call 1300 U R NEXT (1300 876 398) for availability.";
   }
 
   return safeText(product.availabilityText) || "Stock confirmed before checkout";
@@ -439,8 +425,7 @@ const getStockSummary = (product: CatalogProduct) => {
 
 const getDeliverySummary = (product: CatalogProduct) => {
   if (typeof product.stockQuantity === "number" && product.stockQuantity <= 0) {
-    const etaDate = safeText(product.etaDate);
-    return etaDate ? `Supplier ETA: ${etaDate}. Dispatch is not yet confirmed.` : "Dispatch date not yet confirmed.";
+    return "Contact us for delivery options.";
   }
 
   return product.quoteRequired ? "Request a freight quote before ordering." : "Standard shipping: $16.50 inc GST ($15 ex GST) per order.";
@@ -1044,10 +1029,7 @@ const ProductDetail = () => {
       return "";
     }
 
-    return (
-      safeText(product.availabilityText) ||
-      (typeof product.stockQuantity === "number" ? `${product.stockQuantity} available` : "")
-    );
+    return getProductAvailabilityLabel(product);
   }, [product]);
 
   const availabilityRows = useMemo(() => {
@@ -1873,7 +1855,6 @@ const ProductDetail = () => {
                             <div>
                               <p className="font-medium text-foreground">Delivery only</p>
                               <p className="mt-1 text-muted-foreground">{getDeliverySummary(product)}</p>
-                              {!product.quoteRequired && (product.stockQuantity ?? 0) > 0 && <DeliveryWindow />}
                             </div>
                           </div>
                           <div className="flex items-start gap-3 rounded-xl border border-border/60 bg-secondary/30 p-3">
@@ -2251,11 +2232,7 @@ const ProductDetail = () => {
                         const relatedName = buildProductDisplayTitle(relatedProduct);
                         const relatedBrand = safeText(relatedProduct.manufacturer) || "Unbranded";
                         const relatedCode = safeText(relatedProduct.code);
-                        const relatedAvailability =
-                          safeText(relatedProduct.availabilityText) ||
-                          (typeof relatedProduct.stockQuantity === "number"
-                            ? `${relatedProduct.stockQuantity.toLocaleString("en-AU")} available`
-                            : "");
+                        const relatedAvailability = getProductAvailabilityLabel(relatedProduct);
 
                         return (
                           <Link
