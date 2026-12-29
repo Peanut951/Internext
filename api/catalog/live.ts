@@ -1611,11 +1611,11 @@ const loadLeaderCatalogProductsUncached = async (
       ]);
       const localProducts = JSON.parse(local) as LeaderCatalogProduct[];
       const localKeys = new Set(localProducts.flatMap(getProductKeys));
-      const previous = (JSON.parse(snapshot).items as LiveCatalogItem[])
+      const previous = (JSON.parse(snapshot).items as (LiveCatalogItem & { description?: string })[])
         .filter(item => item.supplierSource === "leader" && !isLeaderPdfExcluded(item) &&
           !getProductKeys(item).some(key => localKeys.has(key)))
         .map(item => ({
-          ...item, description: item.name, pendingSupplierCheck: true, stockQuantity: 0,
+          ...item, description: item.name || item.description, pendingSupplierCheck: true, stockQuantity: 0,
           stockByWarehouse: { mel: 0, syd: 0, bne: 0, adl: 0, wa: 0 },
         }));
       if (!previous.length) throw new Error("No verified Leader catalogue available.");
@@ -1739,15 +1739,15 @@ const chooseHigherPricedCatalogItem = <T extends LiveCatalogItem | MergedCatalog
     return next;
   }
 
-  if (Boolean(current.pendingSupplierCheck) !== Boolean(next.pendingSupplierCheck)) {
-    return current.pendingSupplierCheck ? next : current;
-  }
   const currentHasPrice = current.quoteRequired !== true && Number(current.price) > 0;
   const nextHasPrice = next.quoteRequired !== true && Number(next.price) > 0;
   if (currentHasPrice !== nextHasPrice) {
     return nextHasPrice ? next : current;
   }
 
+  if (Boolean(current.pendingSupplierCheck) !== Boolean(next.pendingSupplierCheck)) {
+    return current.pendingSupplierCheck ? next : current;
+  }
   return getComparablePrice(next) > getComparablePrice(current) ? next : current;
 };
 

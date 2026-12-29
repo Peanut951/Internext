@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 const features = [
   {
     icon: Store,
-    title: "Your showroom",
+    title: "Your online catalogue",
     description: "Give customers a credible catalogue and a cleaner buying experience without building everything from scratch.",
   },
   {

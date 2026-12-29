@@ -12,6 +12,7 @@ const Shipping = () => {
               Shipping & Delivery
             </h1>
             <p className="text-base leading-7 text-primary-foreground/80 sm:text-lg">
+              All orders are for delivery only. Customer pickup is not available.
               Eligible online orders are delivered across Australia for a flat $15 excluding GST ($16.50 including GST). Products
               marked as requiring a quote will have freight confirmed separately before purchase.
             </p>

@@ -1871,7 +1871,7 @@ const ProductDetail = () => {
                           <div className="flex items-start gap-3 rounded-xl border border-border/60 bg-secondary/30 p-3">
                             <Truck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
                             <div>
-                              <p className="font-medium text-foreground">Delivery</p>
+                              <p className="font-medium text-foreground">Delivery only</p>
                               <p className="mt-1 text-muted-foreground">{getDeliverySummary(product)}</p>
                               {!product.quoteRequired && (product.stockQuantity ?? 0) > 0 && <DeliveryWindow />}
                             </div>

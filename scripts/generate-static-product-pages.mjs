@@ -342,6 +342,7 @@ const createProductHtml = (template, product, relatedProducts = []) => {
         ? "<p><strong>Contact for pricing</strong></p>"
         : "",
     `<p>${escapeHtml(buildStructuredDescription(product))}</p>`,
+    '<p>Delivery only. Customer pickup is not available.</p>',
     `<p>Product code: ${escapeHtml(product.code)}</p>`,
     relatedProducts.length > 0
       ? [

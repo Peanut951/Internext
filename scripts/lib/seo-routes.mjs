@@ -53,7 +53,7 @@ export const INDEXABLE_ROUTES = [
     path: "/support/shipping",
     title: "Shipping and Delivery | Internext Australia",
     description:
-      "Read Internext shipping information for Australian technology product orders, including bulky freight enquiries.",
+      "Internext orders are for delivery only. Customer pickup is not available. View shipping rates and bulky freight information.",
   },
   {
     path: "/support/warranty",
@@ -95,7 +95,7 @@ export const INDEXABLE_ROUTES = [
     path: "/contact",
     title: "Contact Internext | Technology Products Australia",
     description:
-      "Contact Internext about product sourcing, orders, reseller enquiries and technology requirements.",
+      "Contact Internext by phone or email about orders, products and reseller enquiries. We offer delivery only, with no customer pickup.",
   },
 ];
 

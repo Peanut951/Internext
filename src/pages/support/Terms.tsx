@@ -160,7 +160,7 @@ const Terms = () => {
                 <div className="mt-3 text-muted-foreground">
                   <p>Email: orders@internext.com.au</p>
                   <p>Phone: 1300 U R NEXT (1300 876 398)</p>
-                  <p>Address: Unit 7, 7B/256 New Line Rd, Dural NSW 2158</p>
+                  <p><span data-nosnippet="">Correspondence only: Unit 7, 7B/256 New Line Rd, Dural NSW 2158.</span> No customer pickup or in-person sales.</p>
                 </div>
               </div>
             </div>

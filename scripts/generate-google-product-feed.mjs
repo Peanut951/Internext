@@ -6,7 +6,7 @@ import { isCurrentFourCProduct } from "../shared/four-c-catalog-freshness.js";
 import { applyCatalogContentOverride } from "../shared/catalog-content-overrides.js";
 import { buildOptimizedProductTitle } from "../shared/product-title-policy.js";
 import { STANDARD_SHIPPING_RATE_INC_GST_AUD } from "../shared/shipping-policy.js";
-import { applyLeaderPricing, loadLeaderFeedProducts } from "./lib/leader-feed.mjs";
+import { applyLeaderPricing, loadLeaderBuildCatalog } from "./lib/leader-feed.mjs";
 import { loadAlloysLiveCatalogItems, mergeAlloysLivePricing } from "./lib/alloys-live-feed.mjs";
 import {
   applyVerifiedProductIdentities,
@@ -820,7 +820,6 @@ const assertCustomerPrices = (products) => {
   }
 };
 
-let leaderFeedProducts = [];
 let alloysLiveItems = [];
 const previousSnapshot = readJson(liveOverridesPath, { items: [] });
 const previousSnapshotItems = Array.isArray(previousSnapshot.items) ? previousSnapshot.items : [];
@@ -840,11 +839,10 @@ const previousAlloysItems = previousSnapshotItems.filter(
   (product) => !isLeaderSnapshotItem(product) && !isFourCSnapshotItem(product),
 );
 
-try {
-  leaderFeedProducts = await loadLeaderFeedProducts();
-} catch (error) {
-  console.warn(`Leader feed unavailable for generated product snapshot: ${error.message}`);
-}
+const leaderCatalog = await loadLeaderBuildCatalog(
+  previousSnapshot,
+  Math.max(MIN_EXPECTED_SUPPLIER_PRODUCTS.leader, Number(process.env.LEADER_MIN_PRODUCTS) || 0),
+);
 
 try {
   alloysLiveItems = await loadAlloysLiveCatalogItems();
@@ -868,12 +866,6 @@ assertConfiguredFeedCoverage(
   MIN_EXPECTED_SUPPLIER_PRODUCTS.alloys,
 );
 assertConfiguredFeedCoverage(
-  "Leader",
-  Boolean(process.env.LEADER_DATA_FEED_URL),
-  leaderFeedProducts.length,
-  MIN_EXPECTED_SUPPLIER_PRODUCTS.leader,
-);
-assertConfiguredFeedCoverage(
   "4Cabling",
   true,
   allStaticFourCProducts.length,
@@ -882,13 +874,8 @@ assertConfiguredFeedCoverage(
 
 const activeAlloysItems = (alloysLiveItems.length > 0 ? alloysLiveItems : previousAlloysItems)
   .map((product) => ({ ...product, supplierSource: "alloys" }));
-const supplierLeaderItems = (
-  leaderFeedProducts.length > 0
-    ? leaderFeedProducts
-    : previousLeaderItems.length > 0
-      ? previousLeaderItems
-      : staticLeaderProducts
-);
+const supplierLeaderItems = leaderCatalog?.products ??
+  (previousLeaderItems.length > 0 ? previousLeaderItems : staticLeaderProducts);
 const localStockKeys = new Set(localStockProducts.flatMap(getProductKeys));
 const activeLeaderItems = [
   ...supplierLeaderItems.filter((product) =>
@@ -920,9 +907,10 @@ if (generatedCatalogItems.length > 0) {
     `${JSON.stringify(
       {
         updatedAt: new Date().toISOString(),
+        leaderVerifiedAt: leaderCatalog?.verifiedAt,
         suppliers: {
           alloys: alloysLiveItems.length > 0 ? "live" : "last_verified",
-          leader: leaderFeedProducts.length > 0 ? "live" : "last_verified",
+          leader: leaderCatalog?.live ? "live" : "last_verified",
           fourCabling: staticFourCProducts.length > 0 ? "provided_snapshot" : "last_verified",
         },
         items: generatedCatalogItems,

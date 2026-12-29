@@ -234,36 +234,73 @@ export const parseLeaderFeedCsv = (csv) => {
 export const loadLeaderFeedProducts = async (feedUrl = process.env.LEADER_DATA_FEED_URL) => {
   if (!feedUrl) return [];
 
-  const controller = new AbortController();
-  const timeoutMs = Number(process.env.LEADER_DATA_FEED_TIMEOUT_MS || 30000);
-  const timeout = setTimeout(() => controller.abort(), Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30000);
-
-  let response;
-  try {
-    response = await fetch(feedUrl, {
-      headers: {
-        Accept: "application/zip,text/csv,text/plain,*/*",
-      },
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timeout);
-  }
-
-  if (!response.ok) {
-    throw new Error(`Leader feed returned ${response.status}.`);
-  }
+  const timeout = Number(process.env.LEADER_DATA_FEED_TIMEOUT_MS || 30000);
+  const response = await fetch(feedUrl, {
+    headers: { Accept: "application/zip,text/csv,text/plain,*/*" },
+    signal: AbortSignal.timeout(Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 30000),
+  });
+  if (!response.ok) throw new Error(`Leader feed returned ${response.status}.`);
 
   const bytes = Buffer.from(await response.arrayBuffer());
-  const contentType = response.headers.get("content-type") || "";
-  const csv =
-    (/zip/i.test(contentType) || (bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50))
-      ? extractFirstCsvFromZip(bytes)
-      : bytes.toString("utf8").replace(/^\uFEFF/, "");
+  const csv = bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50
+    ? extractFirstCsvFromZip(bytes)
+    : bytes.toString("utf8").replace(/^\uFEFF/, "");
+  if (!csv) throw new Error("Leader feed did not contain a CSV file.");
+  return parseLeaderFeedCsv(csv).filter(product => !isLeaderPdfExcluded(product));
+};
 
-  if (!csv) {
-    throw new Error("Leader feed did not contain a CSV file.");
+const hasCoverage = (products, minimum) =>
+  new Set(products.filter(p => p.price > 0 && p.resellerPrice > 0 && p.description?.trim())
+    .map(p => p.code?.trim().toLowerCase()).filter(Boolean)).size >= minimum;
+
+const recoverSnapshot = (snapshot, minimum) => {
+  // Older builds recorded the source but no supplier-specific verification date.
+  const verifiedAt = snapshot?.suppliers?.leader === "live"
+    ? snapshot.updatedAt
+    : snapshot?.suppliers?.leader === "last_verified" ? snapshot.leaderVerifiedAt : null;
+  const age = Date.now() - Date.parse(verifiedAt);
+  if (!Number.isFinite(age) || age < 0 || age > 14 * 86400000 || !Array.isArray(snapshot.items)) return null;
+  const products = snapshot.items
+    .filter(p => p?.supplierSource === "leader" && !isLeaderPdfExcluded(p))
+    .map(p => ({
+      ...p, pendingSupplierCheck: true, stockQuantity: 0,
+      stockByWarehouse: { adl: 0, bne: 0, syd: 0, mel: 0, wa: 0 },
+      availabilityText: "Checking supplier stock", etaDate: "", etaStatus: "", stockRecordUpdated: "",
+    }));
+  return hasCoverage(products, minimum) ? { products, verifiedAt, live: false } : null;
+};
+
+export async function loadLeaderBuildCatalog(previous, minimum) {
+  const primary = process.env.LEADER_DATA_FEED_URL?.trim();
+  if (!primary) return null;
+  const backup = process.env.LEADER_BACKUP_FEED_URL?.trim();
+  for (const url of [primary, backup || primary]) {
+    try {
+      const products = await loadLeaderFeedProducts(url);
+      if (hasCoverage(products, minimum)) {
+        return { products, verifiedAt: new Date().toISOString(), live: true };
+      }
+      console.warn(`Leader returned insufficient coverage (${products.length} rows).`);
+    } catch (error) {
+      // Feed URLs can include credentials. Never print request errors verbatim.
+      console.warn(/^Leader feed returned \d{3}\.$/.test(error.message) ? error.message : "Leader download or parsing failed.");
+    }
   }
 
-  return parseLeaderFeedCsv(csv).filter((product) => !isLeaderPdfExcluded(product));
-};
+  let recovered = recoverSnapshot(previous, minimum);
+  if (!recovered) {
+    try {
+      const response = await fetch("https://www.internext.com.au/data/catalog-live-overrides.json", {
+        redirect: "error", signal: AbortSignal.timeout(30000), cache: "no-store",
+      });
+      if (response.ok) recovered = recoverSnapshot(await response.json(), minimum);
+    } catch {
+      console.warn("Previous Internext production snapshot unavailable.");
+    }
+  }
+  if (!recovered) {
+    throw new Error(`Leader unavailable: no verified snapshot within 14 days with at least ${minimum} priced products. Deployment stopped.`);
+  }
+  console.warn(`Leader unavailable. Retaining ${recovered.products.length} listings from ${recovered.verifiedAt} without supplier stock.`);
+  return recovered;
+}

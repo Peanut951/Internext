@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Phone, Mail, MapPin } from "lucide-react";
+import { Phone, Mail, Truck } from "lucide-react";
 
 const quickLinks = [
   { label: "About Us", path: "/about" },
@@ -98,11 +98,8 @@ const Footer = () => {
               </li>
 
               <li className="flex items-start gap-3 text-sm">
-                <MapPin className="h-4 w-4 text-accent mt-0.5" />
-                <span className="text-primary-foreground/70">
-                  Unit 7, 7B/256 New Line Rd<br />
-                  Dural NSW 2158
-                </span>
+                <Truck className="h-4 w-4 shrink-0 text-accent mt-0.5" />
+                <span className="text-primary-foreground/70">Australia-wide delivery only</span>
               </li>
             </ul>
           </div>

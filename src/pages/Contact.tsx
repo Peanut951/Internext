@@ -1,6 +1,6 @@
 import Layout from "@/components/layout/Layout";
 import { useState } from "react";
-import { Phone, Mail, MapPin, Clock, Send, Building2, Headphones, Users } from "lucide-react";
+import { Phone, Mail, Truck, Clock, Send, Building2, Headphones, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,9 +12,6 @@ const contactTypes = [
   { icon: Users, title: "Sales Enquiries", email: "orders@internext.com.au", phone: "1300 U R NEXT", phoneNumber: "1300 876 398" },
   { icon: Headphones, title: "Technical Support", email: "orders@internext.com.au", phone: "1300 U R NEXT", phoneNumber: "1300 876 398" },
 ];
-
-const officeMapUrl =
-  "https://www.google.com/maps?q=Unit%207%2C%207B%2F256%20New%20Line%20Rd%2C%20Dural%20NSW%202158%2C%20Australia&output=embed";
 
 const Contact = () => {
   const { toast } = useToast();
@@ -115,7 +112,7 @@ const Contact = () => {
         </div>
       </section>
 
-      {/* Form and Map */}
+      {/* Form and support details */}
       <section className="section-padding bg-background">
         <div className="container-wide">
           <div className="grid lg:grid-cols-2 gap-12">
@@ -223,49 +220,38 @@ const Contact = () => {
               </div>
             </div>
 
-            {/* Office Info */}
             <div>
-              <h2 className="text-2xl font-bold text-foreground mb-6">Our Office</h2>
-              
-              <div className="mb-6 aspect-video overflow-hidden rounded-2xl border border-border/50 bg-muted shadow-card">
-                <iframe
-                  title="Internext office map"
-                  src={officeMapUrl}
-                  className="h-full w-full"
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                  allowFullScreen
-                />
+              <h2 className="text-2xl font-bold text-foreground mb-6">Order Support</h2>
+              <div className="flex items-start gap-3 border-b border-border pb-6 mb-6">
+                <Truck className="h-5 w-5 text-accent mt-0.5 flex-shrink-0" />
+                <div>
+                  <h3 className="font-semibold text-foreground">Delivery only</h3>
+                  <p className="mt-1 text-muted-foreground">
+                    We deliver orders across Australia. We do not offer customer pickup or in-person sales.
+                  </p>
+                </div>
               </div>
-
-              <div className="bg-card rounded-2xl p-8 shadow-card border border-border/50">
-                <h3 className="font-semibold text-foreground mb-4">Internext Head Office</h3>
+              <div>
+                <h3 className="font-semibold text-foreground mb-4">Phone and email enquiries</h3>
                 <div className="space-y-4">
-                  <div className="flex items-start gap-3">
-                    <MapPin className="h-5 w-5 text-accent mt-0.5 flex-shrink-0" />
-                    <div>
-                      <p className="text-foreground">Unit 7, 7B/256 New Line Rd</p>
-                      <p className="text-muted-foreground">Dural NSW 2158</p>
-                    </div>
-                  </div>
                   <div className="flex items-center gap-3">
                     <Phone className="h-5 w-5 text-accent flex-shrink-0" />
-                    <span className="inline-block text-foreground leading-tight">
+                    <a href="tel:1300876398" className="inline-block text-foreground leading-tight hover:underline">
                       <span className="block">1300 U R NEXT</span>
                       <span className="block text-xs text-muted-foreground">(1300 876 398)</span>
-                    </span>
+                    </a>
                   </div>
                   <div className="flex items-center gap-3">
                     <Mail className="h-5 w-5 text-accent flex-shrink-0" />
-                    <span className="text-foreground">
+                    <a href="mailto:orders@internext.com.au" className="break-all text-foreground hover:underline">
                       orders@internext.com.au
-                    </span>
+                    </a>
                   </div>
                   <div className="flex items-start gap-3">
                     <Clock className="h-5 w-5 text-accent mt-0.5 flex-shrink-0" />
                     <div>
-                      <p className="text-foreground">Monday - Friday: 9:00am - 5:00pm</p>
-                      <p className="text-muted-foreground">Weekends & Public Holidays: Closed</p>
+                      <p className="text-foreground">Phone support: Monday to Friday, 9 am to 5 pm</p>
+                      <p className="text-muted-foreground">Excluding public holidays</p>
                     </div>
                   </div>
                 </div>

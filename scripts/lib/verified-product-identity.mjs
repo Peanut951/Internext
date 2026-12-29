@@ -14,6 +14,15 @@ export const getVerifiedProductKeys = (product) =>
 const getComparablePrice = (product) =>
   Number(product?.resellerPrice ?? product?.price ?? product?.leaderDealerBuyEx ?? 0);
 
+const selectPreferred = (current, next) => {
+  if (Boolean(current.pendingSupplierCheck) !== Boolean(next.pendingSupplierCheck)) {
+    const alternative = current.pendingSupplierCheck ? next : current;
+    // Expired quote placeholders are not confirmed supplier offers.
+    if (!alternative.quoteRequired && getComparablePrice(alternative) > 0) return alternative;
+  }
+  return getComparablePrice(next) > getComparablePrice(current) ? next : current;
+};
+
 const dedupeVerifiedProductKeys = (products) => {
   const merged = [];
   const indexByKey = new Map();
@@ -33,7 +42,7 @@ const dedupeVerifiedProductKeys = (products) => {
     }
 
     const current = merged[existingIndex];
-    const selected = getComparablePrice(product) > getComparablePrice(current) ? product : current;
+    const selected = selectPreferred(current, product);
     merged[existingIndex] = selected;
     for (const key of [...getVerifiedProductKeys(current), ...keys, ...getVerifiedProductKeys(selected)]) {
       indexByKey.set(key, existingIndex);
@@ -45,8 +54,7 @@ const dedupeVerifiedProductKeys = (products) => {
 
 export const dedupeVerifiedProducts = (products) =>
   dedupeCatalogProductsByIdentity(dedupeVerifiedProductKeys(products), {
-    selectPreferred: (current, next) =>
-      getComparablePrice(next) > getComparablePrice(current) ? next : current,
+    selectPreferred,
   });
 
 export const createVerifiedProductIdentityResolver = (verifiedProducts) => {
@@ -82,6 +90,7 @@ export const createVerifiedProductIdentityResolver = (verifiedProducts) => {
 
     return {
       ...product,
+      ...(verified.pendingSupplierCheck ? verified : {}),
       code: String(verified.code || "").trim(),
       supplierCode: String(verified.supplierCode || verified.code || "").trim(),
       supplierSource: verified.supplierSource || product.supplierSource,
