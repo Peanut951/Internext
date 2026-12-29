@@ -18,6 +18,8 @@ try {
     price: 132, priceText: "$132.00 Inc GST", stockQuantity: 5, availabilityText: "In Stock",
     stockByWarehouse: { syd: 5 }, imageUrl: "/favicon.ico", quoteRequired: false,
   };
+  const extra = { ...product, code: "MOUNT-TEST", supplierCode: "MOUNT-TEST",
+    description: "Mount for USW-ULTRA-60W", price: 22, priceText: "$22.00 Inc GST" };
   let orderNumber;
   let paid = true;
   const events = [];
@@ -37,7 +39,12 @@ try {
     if (url.origin !== origin) return route.abort();
     const json = body => route.fulfill({ json: body });
     switch (url.pathname) {
+      case "/data/compatible-products.json":
+        return json({ [product.code]: [extra.code] });
+      case "/api/reviews":
+        return json({ reviews: [{ id: "1", status: "published", rating: 5, body: "Test buyer feedback", created_at: new Date().toISOString() }] });
       case "/api/catalog/live":
+        if (url.searchParams.get("codes")?.includes(extra.code)) return json({ items: [product, extra], count: 2 });
         return json({ item: product, items: [product], count: 1 });
       case "/api/checkout/create-session":
         orderNumber = request.postDataJSON().orderNumber;
@@ -50,7 +57,16 @@ try {
         return route.continue();
     }
   });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin + "/products/item/" + product.code);
+  await page.getByText(/Estimated arrival if dispatched/).first().waitFor();
+  await page.getByText("Test buyer feedback").waitFor();
+  const include = page.getByRole("checkbox", { name: /Include .*MOUNT-TEST/i });
+  await include.check();
+  await page.getByRole("button", { name: /Add bundle.*154\.00/ }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await include.uncheck();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "Add to Cart", exact: true }).first().click();
   await page.evaluate(() => localStorage.setItem("internext-checkout-draft", JSON.stringify({
     customer: { firstName: "Test", lastName: "Buyer", company: "Example", phone: "0400000000",
@@ -59,7 +75,8 @@ try {
   })));
   await page.goto(origin + "/cart");
   await page.getByText("Proceed to Checkout", { exact: true }).first().click();
-  await page.getByText("Continue as Guest", { exact: true }).click();
+  await page.waitForURL(origin + "/checkout");
+  await page.getByText(/Estimated arrival if dispatched/).first().waitFor();
   await page.getByRole("button", { name: "Pay Securely" }).click();
   await page.getByRole("heading", { name: "Order Placed" }).waitFor({ timeout: 6000 }).catch(async error => {
     console.log(page.url(), errors, events.map(e => e.event), (await page.locator("body").innerText()).slice(0, 1200));

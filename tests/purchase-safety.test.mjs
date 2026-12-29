@@ -9,13 +9,17 @@ const bundle = await build({
       export { default as checkout } from "./api/checkout/create-session.ts";
       export { supplementalFeed } from "./api/google/products.xml.ts";
       export { publishSnapshot, readSnapshot, isRecent } from "./api/catalog/_purchaseCache.ts";
+      export { default as reviews } from "./api/reviews.ts";
+      export { default as reminders } from "./api/cron/cart-reminders.ts";
+      export { issueReviewReceipt } from "./api/_reviewReceipt.ts";
+      export { applyCompetitorPriceAdjustments } from "./api/catalog/_competitorPricing.ts";
       export { getCache } from "@vercel/functions";
     `,
   },
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(process.cwd() + '/package.json');" },
   bundle: true, platform: "node", format: "esm", write: false,
 });
-const { checkout, supplementalFeed, publishSnapshot, readSnapshot, isRecent, getCache } =
+const { reviews, issueReviewReceipt, reminders, applyCompetitorPriceAdjustments, checkout, supplementalFeed, publishSnapshot, readSnapshot, isRecent, getCache } =
   await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 
 const item = {
@@ -68,11 +72,11 @@ test("checkout rechecks cached stock, admin changes and price before sending any
     }
     throw new Error("Unexpected request");
   });
-  async function submit(overrides = {}) {
+  async function submit(overrides = {}, extra = []) {
     const body = {
       origin: "https://www.internext.com.au", orderNumber: "TEST-1",
       customer: { firstName: "Test", lastName: "User", email: "buyer@example.com", country: "Australia", postcode: "2000" },
-      items: [{ ...item, ...overrides }],
+      items: [{ ...item, ...overrides }, ...extra],
     };
     const res = { setHeader() {}, end(chunk) { this.result = JSON.parse(chunk); } };
     await checkout({ method: "POST", body }, res);
@@ -80,6 +84,10 @@ test("checkout rechecks cached stock, admin changes and price before sending any
   }
   assert.equal((await submit({ price: 110 })).statusCode, 409);
   assert.equal((await submit({ qty: 3 })).statusCode, 409);
+  assert.equal((await submit({ qty: 2 }, [item])).statusCode, 409);
+  await publishSnapshot(cache, { items: [{ ...item, pendingSupplierCheck: true }], updatedAt: new Date().toISOString() });
+  assert.equal((await submit()).statusCode, 503);
+  await publishSnapshot(cache, { items: [item], updatedAt: new Date().toISOString() });
   adjustment = -2;
   assert.equal((await submit()).statusCode, 409);
   offline = true;
@@ -90,4 +98,96 @@ test("checkout rechecks cached stock, admin changes and price before sending any
   const valid = await submit();
   assert.equal(valid.statusCode, 200, JSON.stringify(valid.result));
   assert.equal(payments, 1);
+});
+
+async function call(fn, req) {
+  const res = { setHeader() {}, end(chunk) { this.result = JSON.parse(chunk); } };
+  await fn(req, res);
+  return res;
+}
+
+test("reviews require a paid receipt with matching product and only admins moderate", async t => {
+  process.env.SUPABASE_URL = "https://db.invalid";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "fake";
+  process.env.STRIPE_SECRET_KEY = "sk_test_local";
+  const session = "cs_test_local123456789";
+  const receipt = issueReviewReceipt(session);
+  assert.ok(receipt && !receipt.includes(session));
+  let paid = false;
+  const rows = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith(session)) return Response.json({
+      status: "complete", payment_status: paid ? "paid" : "unpaid", livemode: true,
+      customer_details: { email: "buyer@example.com" },
+    });
+    if (url.includes("/line_items?")) return Response.json({ data: [{ price: { product: { metadata: { code: "TEST-A" } } } }] });
+    assert.equal(url, "https://db.invalid/rest/v1/product_reviews");
+    rows.push(JSON.parse(options.body));
+    return Response.json([]);
+  });
+  const submit = (code, method = "POST", token = receipt) => call(reviews, {
+    method, headers: { "content-type": "application/json" }, body: { code, receipt: token, rating: 4, body: "Test feedback" },
+  });
+  assert.equal((await submit("TEST-A")).statusCode, 403);
+  paid = true;
+  assert.equal((await submit("TEST-A", "PATCH")).statusCode, 403);
+  assert.equal((await submit("TEST-B")).statusCode, 403);
+  assert.equal((await submit("TEST-A", "POST", receipt.slice(5))).statusCode, 403);
+  assert.equal((await submit("TEST-A")).statusCode, 201);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, undefined);
+  assert.ok(!JSON.stringify(rows).includes("buyer@example.com"));
+});
+
+test("cart reminder job skips paid orders and active payments and sends only once", async t => {
+  Object.assign(process.env, {
+    CRON_SECRET: "test", CART_REMINDERS_ENABLED: "true", SUPABASE_URL: "https://db.invalid",
+    SUPABASE_SERVICE_ROLE_KEY: "fake", POWER_AUTOMATE_CART_REMINDER_WEBHOOK_URL: "https://mail.invalid/hook",
+  });
+  const sent = [];
+  const claimed = new Set();
+  const due = ["paid","ordered","open","expired"].map(id => ({
+    id, email: id + "@example.com", consent_at: new Date().toISOString(), token: id, stripe_session: id,
+  }));
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const u = new URL(url);
+    if (u.hostname === "mail.invalid") {
+      sent.push(JSON.parse(opts.body));
+      return new Response();
+    }
+    if (u.hostname === "api.stripe.com") {
+      const id = u.pathname.split("/").pop();
+      return Response.json({ status: id === "paid" ? "complete" : id, payment_status: id === "paid" ? "paid" : "unpaid" });
+    }
+    if (u.pathname.endsWith("/orders")) return Response.json(url.includes("ordered") ? [{ id: "x" }] : []);
+    if (opts.method === "GET") return Response.json(due);
+    const id = u.searchParams.get("id");
+    if (claimed.has(id)) return Response.json([]);
+    claimed.add(id);
+    return Response.json([{}]);
+  });
+  assert.equal((await call(reminders, { method: "GET" })).statusCode, 401);
+  const req = { method: "GET", headers: { authorization: "Bearer test" } };
+  await Promise.all([call(reminders, req), call(reminders, req)]);
+  assert.deepEqual(sent.map(m => m.to), ["expired@example.com"]);
+  assert.match(sent[0].html, /unsubscribe=/);
+});
+
+test("public adjustments require an exact SKU, current 5% recommendation and profit floor", async t => {
+  Object.assign(process.env, { COMPETITOR_PRICING_MODE: "active", SUPABASE_URL: "https://db.invalid", SUPABASE_SERVICE_ROLE_KEY: "fake" });
+  const adjustment = {
+    product_code: item.code, supplier_code: item.supplierCode, standard_price_inc_gst: 132,
+    minimum_allowed_price_inc_gst: 105, competitor_price_inc_gst: 120, recommended_price_inc_gst: 114,
+    undercut_amount_inc_gst: 6, observed_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60000).toISOString(),
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json([adjustment]));
+  const results = await applyCompetitorPriceAdjustments([
+    item, { ...item, code: "OTHER" }, { ...item, manufacturer: "Grandstream" }, { ...item, publicPriceFixed: true },
+    { ...item, resellerPrice: 124 }, { ...item, publicPriceFloor: 120 },
+  ]);
+  assert.deepEqual(results.map(p => p.price), [114,132,132,132,132,132]);
+  assert.equal(results[0].resellerPrice, item.resellerPrice);
+  adjustment.undercut_amount_inc_gst = 1;
+  adjustment.recommended_price_inc_gst = 119;
+  assert.equal((await applyCompetitorPriceAdjustments([item]))[0].price, 132);
 });

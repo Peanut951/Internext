@@ -41,7 +41,7 @@ const removeMpn = (title, mpn) => {
   if (!mpn) return title;
   const expression = escapeRegExp(mpn).replace(/\s+/g, "\\s+");
   return title
-    .replace(new RegExp(expression, "i"), " ")
+    .replace(new RegExp(`(?<![a-z0-9])${expression}(?![a-z0-9])`, "i"), " ")
     .replace(/\(\s*\)|\[\s*\]/g, " ")
     .replace(/^[\s,:;|/-]+|[\s,:;|/-]+$/g, "")
     .replace(/\s+/g, " ")
@@ -103,6 +103,12 @@ const isSmallWallControlText = (text) =>
 export const getProductTitleType = (product) => {
   const text = getProductText(product);
   const primaryText = `${product?.name || ""} ${product?.description || ""}`.toLowerCase();
+  if (/\bkvm\s+switch\b/.test(primaryText)) return "KVM Switch";
+  if (/\bdocking station\b/.test(primaryText)) return "Docking Station";
+  if (/\b(?:ethernet|gigabit|gbe|network|poe|managed|unmanaged)\s+switch\b/.test(primaryText) &&
+      !/\b(?:for|compatible with)\b.*\bswitch\b/.test(primaryText)) return "Network Switch";
+  if (/\b(?:sip|ip|voip)\s+(?:desk\s*)?phone\b/.test(primaryText) &&
+      !/\b(?:for|compatible with)\b/.test(primaryText)) return "Business Phone";
   if (/\b(adapter|adaptor|converter|interface)\b/.test(primaryText)) return "Adapter";
   if (/\b(cable|cord|lead)\b/.test(primaryText)) return "Cable";
   if (/\b(mount|bracket|stand)\b/.test(primaryText)) return "Mount";
@@ -173,7 +179,9 @@ const normalizeKnownTerms = (value) =>
     .replace(/\bhdd\b/gi, "HDD")
     .replace(/\bnvme\b/gi, "NVMe")
     .replace(/\b(?:gige|gigabit ethernet)\b/gi, "Gigabit Ethernet")
-    .replace(/\s*\+\s*/g, " + ")
+    .replace(/\bpoe\s*\+\s*\+/gi, "PoE++")
+    .replace(/\bpoe\s*\+/gi, "PoE+")
+    .replace(/\s+\+\s+/g, " + ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -213,7 +221,7 @@ export const buildOptimizedProductTitle = (product, options = {}) => {
     mpn,
   );
   const base = normalizeKnownTerms(shortenSpecificationDump(normalizeSpecialProductTitle(rawBase, product, mpn)));
-  const productType = getProductTitleType(product);
+  const productType = getProductTitleType({ ...product, longDescription: "" });
   const baseToken = normalizeProductTitleToken(base);
   const typeToken = normalizeProductTitleToken(productType);
   const descriptor = [

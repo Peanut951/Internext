@@ -1,7 +1,7 @@
 import { getGoogleAvailability as getAvailability } from "../../shared/google-availability.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadMergedCatalogProducts } from "../catalog/live.js";
+import { loadMergedCatalogProducts, loadPurchaseProducts } from "../catalog/live.js";
 import { getGoogleShippingDimension, getGoogleShippingWeight } from "../shipping/_estimates.js";
 import { isTangibleCatalogProduct } from "../../shared/catalog-product-classification.js";
 import { buildOptimizedProductTitle } from "../../shared/product-title-policy.js";
@@ -627,8 +627,12 @@ export default async function handler(
   if (new URL(req.url || "/", SITE_URL).searchParams.get("feed") === "stock") {
     try {
       const ids = JSON.parse(await readFile(join(process.cwd(), "public", "data", "google-feed-ids.json"), "utf8"));
-      const catalog = await loadMergedCatalogProducts({ refreshStockOverrides: true });
-      if (!ids.length || catalog.stale || !catalog.items.length) throw new Error("No fresh catalogue.");
+      const catalog = await loadPurchaseProducts(ids, { background: true });
+      if (!ids.length || !catalog.items.length) throw new Error("Incomplete catalogue.");
+      const codes = new Set(catalog.items.map(item => item.code));
+      if (ids.filter((id: string) => codes.has(id)).length < ids.length * 0.90) {
+        throw new Error("Supplier feed coverage dropped unexpectedly.");
+      }
       const body = supplementalFeed(ids, catalog.items);
       res.statusCode = 200;
       res.setHeader("Content-Type", "text/tab-separated-values; charset=utf-8");

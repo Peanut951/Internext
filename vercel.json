@@ -3,6 +3,14 @@
   "trailingSlash": false,
   "crons": [
     {
+      "path": "/api/cron/stock",
+      "schedule": "*/4 * * * *"
+    },
+    {
+      "path": "/api/cron/cart-reminders",
+      "schedule": "7,37 * * * *"
+    },
+    {
       "path": "/api/cron/competitor-pricing",
       "schedule": "15 4 * * *"
     },

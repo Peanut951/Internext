@@ -1,3 +1,5 @@
+import { waitUntil } from "@vercel/functions";
+import { updateReminderPayment } from "../cart-reminders.js";
 import {
   buildStripeCheckoutParams,
   createStripeCheckoutSession,
@@ -290,6 +292,7 @@ const verifyCheckoutItems = async (
   const useResellerPrice = role === "reseller" || role === "admin";
   const verifiedItems: NonNullable<RequestBody["items"]> = [];
   const conversionItems: GrossProfitConversionItem[] = [];
+  const totals = new Map<string, number>();
 
   for (const item of submittedItems) {
     const product = productsByKey.get(item.code.trim().toLowerCase());
@@ -325,7 +328,9 @@ const verifyCheckoutItems = async (
       };
     }
 
-    if (item.qty > currentStock) {
+    const units = (totals.get(product.code) || 0) + item.qty;
+    totals.set(product.code, units);
+    if (units > currentStock) {
       return {
         error: `${product.code} currently has ${currentStock} available. Reduce the quantity before payment.`,
       };
@@ -338,6 +343,7 @@ const verifyCheckoutItems = async (
       description: String(product.description || product.name || item.description),
       manufacturer: String(product.manufacturer || item.manufacturer),
       price: currentPrice,
+      priceText: useResellerPrice ? product.resellerPriceText : product.priceText,
       stockQuantity: currentStock,
       weightKg: product.weightKg,
       heightCm: product.heightCm,
@@ -474,6 +480,12 @@ export default async function handler(
   const session = await createStripeCheckoutSession(params);
   if (!session.ok) {
     return sendJson(res, 500, { message: session.message });
+  }
+
+  if (authSession?.email) {
+    waitUntil(updateReminderPayment(authSession.email, session.id).catch(() => {
+      console.warn("Cart reminder update unavailable");
+    }));
   }
 
   return sendJson(res, 200, {

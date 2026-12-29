@@ -13,8 +13,9 @@ const toMoney = (value) => {
 };
 
 const toNonNegativeMoney = (value) => {
-  if (value === null || value === undefined || String(value).trim() === "") return null;
-  const parsed = Number(String(value ?? "").replace(/[^0-9.-]/g, ""));
+  const amount = String(value ?? "").trim();
+  if (!/^(?:AUD\s*)?\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:\s*AUD)?$/i.test(amount)) return null;
+  const parsed = Number(amount.replace(/[^0-9.]/g, ""));
   return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed * 100) / 100 : null;
 };
 
@@ -54,6 +55,9 @@ const BLOCKED_MARKETPLACE_DOMAINS = new Set([
   "gumtree.com.au",
   "kogan.com",
   "kogan.com.au",
+  "jbhifi.com.au",
+  "dicksmith.com.au",
+  "desertcart.com.au",
   "mydeal.com.au",
   "temu.com",
 ]);
@@ -317,7 +321,7 @@ export const normalizeDataForSeoProductInfo = (payload, product, options = {}) =
       seller.shipping,
     );
     const explicitShipping = toNonNegativeMoney(shippingNode);
-    const shippingVerified = shippingNode !== undefined || totalPrice !== null;
+    const shippingVerified = explicitShipping !== null || (totalPrice !== null && totalPrice >= basePrice);
     const shippingPrice = explicitShipping ?? (
       totalPrice !== null && totalPrice >= basePrice
         ? Math.round((totalPrice - basePrice) * 100) / 100

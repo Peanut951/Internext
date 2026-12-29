@@ -2,6 +2,8 @@ import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import authHandler from "./api/auth/[action]";
+import reviewsHandler from "./api/reviews";
+import remindersHandler from "./api/cart-reminders";
 import catalogHandler from "./api/catalog/live";
 import competitorPricingHandler from "./api/catalog/competitor-pricing";
 import resellerApplicationHandler from "./api/reseller-application";
@@ -18,6 +20,8 @@ const readRequestBody = async (req: NodeJS.ReadableStream) => {
 
 const devAuthApiPlugin = (): Plugin => {
   const handlers = {
+    "/api/reviews": reviewsHandler,
+    "/api/cart-reminders": remindersHandler,
     "/api/catalog/live": catalogHandler,
     "/api/catalog/competitor-pricing": competitorPricingHandler,
     "/api/reseller-application": resellerApplicationHandler,
@@ -49,6 +53,7 @@ const devAuthApiPlugin = (): Plugin => {
               url: req.url,
               headers: {
                 cookie: req.headers.cookie,
+                "content-type": req.headers["content-type"],
               },
               query: authMatch
                 ? { action: authMatch[1] }

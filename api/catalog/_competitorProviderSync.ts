@@ -29,6 +29,9 @@ type ApprovedSeller = {
 
 const BUILT_IN_TRUSTED_SELLERS = [
   { name: "Mwave Australia", domain: "mwave.com.au" },
+  { name: "Officeworks", domain: "officeworks.com.au" },
+  { name: "Ink Station", domain: "inkstation.com.au" },
+  { name: "Printzone", domain: "printzone.com.au" },
 ];
 const WEEKLY_OBSERVATION_MAX_AGE_HOURS = 168;
 
@@ -186,25 +189,8 @@ const ensureTrustedSellers = async (
     const existing = sellers.find(
       (seller) => normalizeCompetitorDomain(seller.domain) === trusted.domain,
     );
-    if (existing?.enabled === false) continue;
-
-    if (existing) {
-      if (!existing.verified) {
-        await restRequest(config, `${TABLES.sellers}?id=eq.${encodeURIComponent(existing.id)}`, {
-          method: "PATCH",
-          headers: { Prefer: "return=minimal" },
-          body: JSON.stringify({
-            verified: true,
-            verification_note: "Trusted Australian retailer configured for automatic competitor pricing.",
-            verified_by: "system:trusted-seller-policy",
-            verified_at: now,
-            updated_at: now,
-          }),
-        });
-        existing.verified = true;
-      }
-      continue;
-    }
+    // Never undo a human suspension or an unverified seller record.
+    if (existing) continue;
 
     const seller: ApprovedSeller = {
       id: randomUUID(),
@@ -347,7 +333,10 @@ const processListings = ({
       candidates.push(candidateRow(listing, "currency_not_aud", match));
       continue;
     }
-    if (!priceIncludesGst) {
+    const publicGst = listing.provider === "dataforseo" &&
+      !readEnv("COMPETITOR_PROVIDER_PRICES_INCLUDE_GST") &&
+      ["officeworks.com.au", "inkstation.com.au"].includes(normalizeCompetitorDomain(seller.domain));
+    if (!priceIncludesGst && !publicGst) {
       candidates.push(candidateRow(listing, "gst_configuration_not_verified", match));
       continue;
     }
@@ -617,6 +606,9 @@ export const runCompetitorProviderSync = async () => {
       getProductControls(config),
       getStoredProductMatches(config, provider),
     ]);
+    if (catalog.stale) {
+      throw new Error("Supplier catalogue incomplete; price scan deferred without spending credits.");
+    }
     const sellers = await ensureTrustedSellers(config, provider, storedSellers);
     const excludedCodes = new Set(
       controls
@@ -624,7 +616,8 @@ export const runCompetitorProviderSync = async () => {
         .map((control) => control.product_code.trim().toLowerCase())
         .filter(Boolean),
     );
-    const eligibleProducts = catalog.items
+    const confirmedProducts = catalog.items.filter(item => !item.pendingSupplierCheck);
+    const eligibleProducts = confirmedProducts
       .filter(
         (product) =>
           product.quoteRequired !== true &&
@@ -648,7 +641,7 @@ export const runCompetitorProviderSync = async () => {
     });
     const processed = processListings({
       listings: providerResult.listings,
-      products: catalog.items,
+      products: confirmedProducts,
       sellers,
       maxAgeHours: pricingSettings.maxAgeHours,
     });
@@ -685,7 +678,7 @@ export const runCompetitorProviderSync = async () => {
     const recommendationResult = await generateAutomaticRecommendations({
       config,
       provider: providerResult.provider,
-      products: catalog.items,
+      products: confirmedProducts,
       controls,
     });
     await saveSyncCursor(config, providerResult.provider, providerResult.nextCursor);
@@ -704,7 +697,14 @@ export const runCompetitorProviderSync = async () => {
       diagnostics: providerResult.diagnostics,
       scanPlan: providerResult.scanPlan,
     };
+    const reasons = new Map<string, number>();
+    for (const candidate of processed.candidates) {
+      const reason = String(candidate.review_reason);
+      reasons.set(reason, (reasons.get(reason) || 0) + 1);
+    }
     const resultParts = [];
+    const pending = catalog.items.length - confirmedProducts.length;
+    if (pending) resultParts.push(pending + " products skipped pending supplier confirmation");
     if (result.diagnostics) {
       const batchStart = result.scanPlan && result.productsRead > 0
         ? result.scanPlan.offset + 1
@@ -718,6 +718,7 @@ export const runCompetitorProviderSync = async () => {
       resultParts.push(`${result.diagnostics.tasksCollected} completed tasks collected`);
       resultParts.push(`${result.diagnostics.searchMatchesQueued} seller lookups queued`);
     }
+    for (const [reason, count] of reasons) resultParts.push(count + " " + reason.replaceAll("_", " "));
     if (result.recommendationsGenerated) {
       resultParts.push(`${result.recommendationsGenerated} automatic price recommendations approved`);
     }

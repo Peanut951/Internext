@@ -138,132 +138,13 @@ const polishTitle = (raw: string) => {
     .join(" ");
 };
 
-const inferCategory = (text: string) => {
-  if (/(toner|cartridge|drum|ink|ribbon|filament|printhead|consumable)/i.test(text)) {
-    return "print consumable";
-  }
-  if (/(scanner|archiving|document capture)/i.test(text)) {
-    return "document scanning device";
-  }
-  if (/(printer|mfp|multifunction|plotter|designjet|imageprograf)/i.test(text)) {
-    return "printing solution";
-  }
-  if (/(intercom|doorbell|door phone|access control|biometric|rfid)/i.test(text)) {
-    return "security and access control device";
-  }
-  if (/(ups|power supply|battery backup)/i.test(text)) {
-    return "power protection solution";
-  }
-  if (/(router|switch|access point|network|nas|storage)/i.test(text)) {
-    return "network infrastructure product";
-  }
-  if (/(camera|cctv|nvr|dvr|surveillance|ptz)/i.test(text)) {
-    return "video surveillance product";
-  }
-  if (/(display|projector|panel|signage|interactive)/i.test(text)) {
-    return "audio visual product";
-  }
-  if (/(headset|voip|conference|speakerphone|sip)/i.test(text)) {
-    return "communications product";
-  }
-  return "technology product";
-};
-
-const inferUseCase = (text: string) => {
-  if (/(toner|cartridge|drum|ink|ribbon|filament|printhead|consumable)/i.test(text)) {
-    return "maintaining print quality and keeping business print fleets operational";
-  }
-  if (/(scanner|archiving|document capture)/i.test(text)) {
-    return "high-volume document capture and workflow digitisation";
-  }
-  if (/(printer|mfp|multifunction|plotter|designjet|imageprograf)/i.test(text)) {
-    return "office printing and daily document workflows";
-  }
-  if (/(intercom|doorbell|door phone|access control|biometric|rfid)/i.test(text)) {
-    return "building access control and visitor management";
-  }
-  if (/(ups|power supply|battery backup)/i.test(text)) {
-    return "power continuity for critical business systems";
-  }
-  if (/(router|switch|access point|network|nas|storage)/i.test(text)) {
-    return "network reliability and infrastructure performance";
-  }
-  if (/(camera|cctv|nvr|dvr|surveillance|ptz)/i.test(text)) {
-    return "continuous monitoring and security visibility";
-  }
-  if (/(display|projector|panel|signage|interactive)/i.test(text)) {
-    return "presentations and visual communication in commercial spaces";
-  }
-  if (/(headset|voip|conference|speakerphone|sip)/i.test(text)) {
-    return "clear business communication and UC deployments";
-  }
-  return "general professional technology deployments";
-};
-
-const extractHighlights = (text: string) => {
-  const patterns = [
-    /\b\d+(?:\.\d+)?\s?(?:"|inch|ppm|dpi|nits?|gb|tb|mp|fps|hz|w|va)\b/gi,
-    /\b(?:A3|A4|4K|UHD|FHD|Wi[- ]?Fi|PoE|RFID|Bluetooth|Android|Linux|Duplex|Touchscreen|SIP|LTE|5G|PTZ|DECT|USB|HDMI)\b/gi,
-    /\b\d+\s?(?:port|ports|user|users|channel|channels)\b/gi,
-  ];
-
-  const hits = patterns.flatMap((pattern) => text.match(pattern) || []);
-  const normalized = hits
-    .map((item) => normalizeWhitespace(item))
-    .map((item) => {
-      const lower = item.toLowerCase();
-      if (lower === "wifi" || lower === "wi fi" || lower === "wi-fi") return "Wi-Fi";
-      if (lower === "poe") return "PoE";
-      if (lower === "rfid") return "RFID";
-      if (lower === "sip") return "SIP";
-      if (lower === "lte") return "LTE";
-      if (lower === "dect") return "DECT";
-      if (lower === "ptz") return "PTZ";
-      if (lower === "uhd") return "UHD";
-      if (lower === "fhd") return "FHD";
-      if (lower === "a3") return "A3";
-      if (lower === "a4") return "A4";
-      if (lower === "4k") return "4K";
-      if (lower === "5g") return "5G";
-      if (lower === "usb") return "USB";
-      if (lower === "hdmi") return "HDMI";
-      return item;
-    })
-    .filter(Boolean);
-
-  return Array.from(new Set(normalized)).slice(0, 4);
-};
-
-const inferAudience = (text: string) => {
-  if (/(education|classroom|interactive|presentation|signage)/i.test(text)) {
-    return "education and commercial presentation spaces";
-  }
-  if (/(camera|surveillance|nvr|intercom|access control|rfid|biometric)/i.test(text)) {
-    return "security, monitoring, and controlled-access environments";
-  }
-  if (/(printer|scanner|mfp|document)/i.test(text)) {
-    return "busy office and document-workflow environments";
-  }
-  if (/(router|switch|access point|network|nas|storage|wifi)/i.test(text)) {
-    return "managed network and infrastructure deployments";
-  }
-  if (/(conference|voip|sip|headset|speakerphone|webcam)/i.test(text)) {
-    return "business communications and collaboration setups";
-  }
-  return "professional business deployments";
-};
-
 const shouldReplaceLongDescription = (value: string) => {
   const cleaned = cleanEncodingNoise(value);
   if (!cleaned) {
     return true;
   }
 
-  if (cleaned.length < 140) {
-    return true;
-  }
-
-  if (/technology product designed for professional and commercial use/i.test(cleaned)) {
+  if (/technology product designed for professional and commercial use|It suits teams looking for a practical option|It is easiest to position when/i.test(cleaned)) {
     return true;
   }
 
@@ -345,21 +226,6 @@ export const isTangibleCatalogProduct = (product: CatalogQualityInput) => {
   return true;
 };
 
-const buildLongDescription = (manufacturer: string, description: string, code: string) => {
-  const category = inferCategory(description);
-  const useCase = inferUseCase(description);
-  const audience = inferAudience(description);
-  const highlights = extractHighlights(description).join(", ");
-  const brandPrefix = manufacturer ? `${manufacturer} ` : "";
-  const codeText = code ? ` Product code: ${code}.` : "";
-  const featureText = highlights
-    ? ` Key details include ${highlights}, which help position it for the right deployment.`
-    : "";
-
-  return `${brandPrefix}${description} is a ${category} intended for ${audience}. ` +
-    `It suits teams looking for a practical option for ${useCase}, with emphasis on dependable day-to-day operation and straightforward rollout.${featureText}${codeText}`;
-};
-
 const normalizeManufacturer = (value?: string) => {
   const cleaned = cleanEncodingNoise(value || "");
   if (!cleaned) {
@@ -371,56 +237,15 @@ const normalizeManufacturer = (value?: string) => {
     .join(" ");
 };
 
-const buildCatalogSummaryLead = (text: string) => {
-  if (/(toner|cartridge|drum|ink|ribbon|filament|printhead|consumable)/i.test(text)) {
-    return "Built for ongoing print supply and fleet maintenance.";
-  }
-  if (/(scanner|archiving|document capture)/i.test(text)) {
-    return "Built for document capture and workflow digitisation.";
-  }
-  if (/(printer|mfp|multifunction|plotter|designjet|imageprograf)/i.test(text)) {
-    return "Built for daily print and document workflows.";
-  }
-  if (/(intercom|doorbell|door phone|access control|biometric|rfid)/i.test(text)) {
-    return "Built for intercom, visitor access, and controlled entry.";
-  }
-  if (/(ups|power supply|battery backup)/i.test(text)) {
-    return "Built for power continuity in critical systems.";
-  }
-  if (/(router|switch|access point|network|nas|storage)/i.test(text)) {
-    return "Built for network reliability and infrastructure rollout.";
-  }
-  if (/(camera|cctv|nvr|dvr|surveillance|ptz)/i.test(text)) {
-    return "Built for monitoring, coverage, and site visibility.";
-  }
-  if (/(conference|voip|sip|headset|speakerphone|webcam)/i.test(text)) {
-    return "Built for business communications and collaboration.";
-  }
-  if (/(display|panel|projector|interactive|signage|mount)/i.test(text)) {
-    return "Built for commercial AV, presentation, and signage projects.";
-  }
-
-  return "Built for practical commercial deployment.";
-};
-
 export const getCatalogSummaryText = <T extends CatalogQualityInput>(product: T) => {
-  const cleaned = cleanEncodingNoise(product.description || "");
-  if (!cleaned) {
-    return "";
-  }
-
-  const highlights = extractProductSpecHighlights({
-    code: cleanEncodingNoise(product.code || ""),
-    description: cleaned,
-    longDescription: cleanEncodingNoise(product.longDescription || ""),
-    supplierCode: cleanEncodingNoise(product.supplierCode || ""),
-  }).slice(0, 2);
-
-  const lead = buildCatalogSummaryLead(cleaned);
-  const detail = highlights.length > 0 ? ` Key specs: ${highlights.join(", ")}.` : "";
-  const summary = `${lead}${detail}`;
-
-  return summary.length > 120 ? `${summary.slice(0, 117).trimEnd()}...` : summary;
+  const description = cleanEncodingNoise(product.description || "");
+  const longDescription = cleanEncodingNoise(product.longDescription || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const details = extractProductSpecHighlights({
+    code: product.code || "", description, longDescription, supplierCode: product.supplierCode || "",
+  }).slice(0, 4);
+  if (details.length) return details.join(" • ");
+  if (shouldReplaceLongDescription(longDescription) || longDescription === description) return "";
+  return longDescription.length <= 135 ? longDescription : longDescription.slice(0, 132).replace(/\s+\S*$/, "") + "...";
 };
 
 export const normalizeCatalogProduct = <T extends CatalogQualityInput>(product: T): T => {
@@ -429,7 +254,7 @@ export const normalizeCatalogProduct = <T extends CatalogQualityInput>(product: 
   const existingLong = cleanEncodingNoise(product.longDescription || "");
 
   const longDescription = shouldReplaceLongDescription(existingLong)
-    ? buildLongDescription(manufacturer, description, cleanEncodingNoise(product.code || ""))
+    ? ""
     : existingLong;
 
   return applyCatalogContentOverride({

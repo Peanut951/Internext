@@ -1,3 +1,6 @@
+import { issueReviewReceipt } from "../_reviewReceipt.js";
+import { waitUntil } from "@vercel/functions";
+import { updateReminderPayment } from "../cart-reminders.js";
 import { parseJsonBody, retrieveStripeCheckoutSession, sendJson } from "./_shared.js";
 
 type RequestBody = {
@@ -179,9 +182,17 @@ export default async function handler(
     });
   }
 
+  if (!isAdminInvoice && stripeSession.session.paymentStatus === "paid") {
+    waitUntil(updateReminderPayment(stripeSession.session.customerEmail).catch(() => {
+      console.warn("Cart reminder update unavailable");
+    }));
+  }
+
   return sendJson(res, 200, {
     sessionId: stripeSession.session.id,
     paymentStatus: stripeSession.session.paymentStatus,
+    reviewReceipt: !isAdminInvoice && stripeSession.session.paymentStatus === "paid"
+      ? issueReviewReceipt(stripeSession.session.id) : undefined,
     status: stripeSession.session.status,
     amountTotal: stripeSession.session.amountTotal,
     currency: stripeSession.session.currency,

@@ -30,6 +30,7 @@ import {
 } from "./_competitorPricing.js";
 
 export type LiveCatalogItem = {
+  pendingSupplierCheck?: boolean;
   code: string;
   supplierCode: string;
   supplierSource?: "alloys" | "leader" | "4cabling";
@@ -1183,6 +1184,7 @@ const fetchStockOverrides = async (options?: { strict?: boolean }): Promise<Stoc
     const response = await fetch(
       `${config.supabaseUrl}/rest/v1/${STOCK_OVERRIDES_TABLE}?select=code,supplier_code,stock_quantity,stock_location,note,updated_at`,
       {
+        signal: AbortSignal.timeout(3000),
         headers: {
           apikey: config.serviceRoleKey,
           Authorization: `Bearer ${config.serviceRoleKey}`,
@@ -1479,6 +1481,45 @@ const deleteStockOverride = async (input: {
   };
 };
 
+const readLeaderFeed = async (feedUrl: string) => {
+  const urls = [...new Set([feedUrl, readEnv("LEADER_BACKUP_FEED_URL")].filter(Boolean))];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(urls[attempt] || feedUrl, {
+        signal: AbortSignal.timeout(25_000),
+        headers: {
+          Accept: "application/zip,text/csv,text/plain,*/*",
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Leader feed returned ${response.status}.`);
+      }
+
+      const bytes = Buffer.from(await response.arrayBuffer());
+
+      const csv = (bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50)
+        ? extractFirstCsvFromZip(bytes)
+        : bytes.toString("utf8").replace(/^\uFEFF/, "");
+
+      if (!csv) {
+        throw new Error("Leader feed did not contain a CSV file.");
+      }
+
+      const feedProducts = parseLeaderFeedCsv(csv).filter((product) => !isLeaderPdfExcluded(product));
+      if (feedProducts.length < parseCacheMs("LEADER_MIN_PRODUCTS", 1000)) {
+        throw new Error("Leader feed coverage below minimum.");
+      }
+      return feedProducts;
+    } catch (error) {
+      const reason = error instanceof Error && error.message.startsWith("Leader feed")
+        ? error.message : error instanceof Error ? error.name : "unknown error";
+      console.warn("Leader feed attempt", attempt + 1, reason);
+    }
+  }
+  throw new Error("Leader feed unavailable.");
+};
+
 const loadLeaderCatalogProducts = async (refresh = false) => {
   const cached = globalCatalogCache.__internextLeaderCatalogProductsCache;
   const now = Date.now();
@@ -1490,7 +1531,7 @@ const loadLeaderCatalogProducts = async (refresh = false) => {
     return globalCatalogCache.__internextLeaderCatalogProductsPromise;
   }
 
-  const loadPromise = loadLeaderCatalogProductsUncached(cached, now, refresh);
+  const loadPromise = loadLeaderCatalogProductsUncached(cached, now);
   globalCatalogCache.__internextLeaderCatalogProductsPromise = loadPromise;
 
   try {
@@ -1505,7 +1546,6 @@ const loadLeaderCatalogProducts = async (refresh = false) => {
 const loadLeaderCatalogProductsUncached = async (
   cached: typeof globalCatalogCache.__internextLeaderCatalogProductsCache,
   now: number,
-  refresh: boolean,
 ) => {
   const cacheMs = getServerCatalogCacheMs();
   const staleMs = getServerCatalogStaleMs();
@@ -1516,37 +1556,13 @@ const loadLeaderCatalogProductsUncached = async (
     await loadLeaderPdfExclusionCodes();
 
     if (feedUrl) {
-      const response = await fetch(feedUrl, {
-        signal: AbortSignal.timeout(45_000),
-        headers: {
-          Accept: "application/zip,text/csv,text/plain,*/*",
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error(`Leader feed returned ${response.status}.`);
-      }
-
-      const bytes = Buffer.from(await response.arrayBuffer());
-      const contentType = response.headers.get("content-type") || "";
-      const csv = /zip/i.test(contentType) || (bytes.length >= 4 && bytes.readUInt32LE(0) === 0x04034b50)
-        ? extractFirstCsvFromZip(bytes)
-        : bytes.toString("utf8").replace(/^\uFEFF/, "");
-
-      if (!csv) {
-        throw new Error("Leader feed did not contain a CSV file.");
-      }
-
-      feedProducts = parseLeaderFeedCsv(csv).filter((product) => !isLeaderPdfExcluded(product));
-      if (feedProducts.length === 0) {
-        throw new Error("Leader feed returned no products.");
-      }
+      feedProducts = await readLeaderFeed(feedUrl);
     }
 
     const leaderPath = join(process.cwd(), "public", "data", "leader-products.json");
     const localStockPath = join(process.cwd(), "public", "data", "local-stock-products.json");
     const [raw, localStockRaw] = await Promise.all([
-      readFile(leaderPath, "utf8"),
+      feedProducts.length ? Promise.resolve("[]") : readFile(leaderPath, "utf8"),
       readFile(localStockPath, "utf8"),
     ]);
     const staticProducts = (JSON.parse(raw) as LeaderCatalogProduct[]).filter(
@@ -1587,10 +1603,23 @@ const loadLeaderCatalogProductsUncached = async (
 
     return products;
   } catch (error) {
-    if (refresh && feedUrl) {
-      // Don't stamp an expired Leader feed as freshly verified for payment.
-      const local = await readFile(join(process.cwd(), "public", "data", "local-stock-products.json"), "utf8");
-      return (JSON.parse(local) as LeaderCatalogProduct[]).filter(product => !isLeaderPdfExcluded(product));
+    if (feedUrl) {
+      // A failed supplier download is not a removal of all Leader products.
+      const [snapshot, local] = await Promise.all([
+        readFile(join(process.cwd(), "public", "data", "catalog-live-overrides.json"), "utf8"),
+        readFile(join(process.cwd(), "public", "data", "local-stock-products.json"), "utf8"),
+      ]);
+      const localProducts = JSON.parse(local) as LeaderCatalogProduct[];
+      const localKeys = new Set(localProducts.flatMap(getProductKeys));
+      const previous = (JSON.parse(snapshot).items as LiveCatalogItem[])
+        .filter(item => item.supplierSource === "leader" && !isLeaderPdfExcluded(item) &&
+          !getProductKeys(item).some(key => localKeys.has(key)))
+        .map(item => ({
+          ...item, description: item.name, pendingSupplierCheck: true, stockQuantity: 0,
+          stockByWarehouse: { mel: 0, syd: 0, bne: 0, adl: 0, wa: 0 },
+        }));
+      if (!previous.length) throw new Error("No verified Leader catalogue available.");
+      return [...localProducts, ...previous] as LeaderCatalogProduct[];
     }
     if (cached && cached.staleUntil > now) {
       return cached.products;
@@ -1621,6 +1650,9 @@ const loadLeaderCatalogProductsUncached = async (
 };
 
 const createLeaderLiveCatalogItem = (product: LeaderCatalogProduct): LiveCatalogItem => {
+  if (product.pendingSupplierCheck) {
+    return { ...product, availabilityText: "Checking supplier stock" } as unknown as LiveCatalogItem;
+  }
   const costExGst = typeof product.leaderDealerBuyEx === "number" ? product.leaderDealerBuyEx : null;
   const price = applyCustomerPrice(costExGst);
   const resellerPrice = applyResellerPrice(costExGst);
@@ -1707,6 +1739,9 @@ const chooseHigherPricedCatalogItem = <T extends LiveCatalogItem | MergedCatalog
     return next;
   }
 
+  if (Boolean(current.pendingSupplierCheck) !== Boolean(next.pendingSupplierCheck)) {
+    return current.pendingSupplierCheck ? next : current;
+  }
   const currentHasPrice = current.quoteRequired !== true && Number(current.price) > 0;
   const nextHasPrice = next.quoteRequired !== true && Number(next.price) > 0;
   if (currentHasPrice !== nextHasPrice) {
@@ -1875,7 +1910,8 @@ const loadLiveCatalogItemsUncached = async (
     const cacheMs = getServerCatalogCacheMs();
     const staleMs = getServerCatalogStaleMs();
 
-    globalCatalogCache.__internextLiveCatalogCache = {
+    const degraded = leaderItems.some(item => item.pendingSupplierCheck);
+    if (!degraded) globalCatalogCache.__internextLiveCatalogCache = {
       expiresAt: Date.now() + cacheMs,
       staleUntil: Date.now() + cacheMs + staleMs,
       updatedAt,
@@ -2091,6 +2127,7 @@ const loadMergedCatalogProductsUncached = async (
             rrpExGst: live.rrpExGst,
             taxRate: live.taxRate,
             supplierSource: live.supplierSource || product.supplierSource,
+            pendingSupplierCheck: live.pendingSupplierCheck,
             supplierCode: live.supplierCode || live.code,
             catalogAliases: Array.from(new Set([
               ...(product.catalogAliases || []),
@@ -2187,7 +2224,7 @@ const loadMergedCatalogProductsUncached = async (
   };
   if (options?.persistedSnapshot) {
     globalCatalogCache.__internextBrowseCatalogCache = cacheEntry;
-  } else if (!liveCatalog.stale) {
+  } else if (!liveCatalog.stale && !items.some(item => item.pendingSupplierCheck)) {
     globalCatalogCache.__internextMergedCatalogCache = cacheEntry;
   }
 
@@ -2217,16 +2254,15 @@ export const loadMergedCatalogProducts = async (options?: {
 const purchaseCache = getCache({ namespace: "internext-purchase-" + (process.env.VERCEL_DEPLOYMENT_ID || "local") });
 let purchaseRefresh: Promise<MergedCatalogResult> | undefined;
 
-const refreshPurchaseCatalog = () => {
+export const refreshPurchaseCatalog = () => {
   if (!purchaseRefresh) {
     purchaseRefresh = loadSupplierMergedCatalogProducts({ forceRefresh: true, refreshStockOverrides: true })
-      .then(catalog => {
+      .then(async catalog => {
         if (catalog.stale || !isRecent(catalog.updatedAt)) {
           throw new Error("Live stock could not be confirmed.");
         }
-        waitUntil(publishSnapshot(purchaseCache, catalog).catch(() => {
-          console.warn("Purchase snapshot cache write failed.");
-        }));
+        // Keep the pending flag in the cache so other suppliers can still be bought.
+        await publishSnapshot(purchaseCache, catalog);
         return catalog;
       })
       .finally(() => { purchaseRefresh = undefined; });
@@ -2237,13 +2273,25 @@ const refreshPurchaseCatalog = () => {
 // Refresh during browsing, before the five-minute purchase window expires.
 const warmPurchaseCatalog = async () => {
   const current = await readSnapshot(purchaseCache, []);
-  if (!current || !isRecent(current.updatedAt, Date.now(), 150_000)) await refreshPurchaseCatalog();
+  if (!current) await refreshPurchaseCatalog();
 };
 
-export const loadPurchaseProducts = async (codes: string[]) => {
+export const loadPurchaseProducts = async (codes: string[], { background = false } = {}) => {
   const current = await readSnapshot<MergedCatalogItem>(purchaseCache, codes).catch(() => null);
-  const catalog = current ?? await refreshPurchaseCatalog();
-  if (current && !isRecent(current.updatedAt, Date.now(), 150_000)) {
+  let catalog = current;
+  if (!catalog) {
+    const refresh = refreshPurchaseCatalog();
+    waitUntil(refresh.catch(() => console.warn("Stock refresh failed.")));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      catalog = await Promise.race([refresh, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Stock refresh is running. Please retry shortly.")), background ? 90000 : 4500);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  if (current && !process.env.VERCEL && !isRecent(current.updatedAt, Date.now(), 150_000)) {
     waitUntil(refreshPurchaseCatalog().catch(() => console.warn("Stock prefetch failed.")));
   }
   const keys = new Set(codes.map(code => code.trim().toLowerCase()));
@@ -2251,6 +2299,7 @@ export const loadPurchaseProducts = async (codes: string[]) => {
     getProductKeys(item).some(key => keys.has(key)) && isVisibleCatalogProduct(item),
   );
   // Never reuse a previous customer's price adjustment or a cached admin adjustment.
+  if (selected.some(item => item.pendingSupplierCheck)) throw new Error("Supplier confirmation pending. Please retry shortly.");
   const items = await applyCompetitorPriceAdjustments(await refreshStockOverridesOnMergedCatalog(selected));
   if (!isRecent(catalog.updatedAt)) throw new Error("Stock check expired. Please retry.");
   return { updatedAt: catalog.updatedAt, count: items.length, items };
@@ -2463,6 +2512,11 @@ export default async function handler(
         : catalog.items.slice(start, start + pageSize).map(applyCatalogContentOverride),
     });
   } catch (error) {
+    if (error instanceof Error && /Stock refresh is running|Supplier confirmation pending/.test(error.message)) {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Retry-After", "5");
+      return sendJson(res, 503, { message: error.message });
+    }
     const message = error instanceof Error ? error.message : "Unable to load Alloys catalog feed.";
     return sendJson(res, message.includes("not configured") ? 500 : 502, {
       message:

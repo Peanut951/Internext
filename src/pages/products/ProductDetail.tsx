@@ -1,9 +1,12 @@
 import { type SyntheticEvent, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import Layout from "@/components/layout/Layout";
+import { DeliveryWindow } from "@/components/products/DeliveryWindow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import ProductPrice from "@/components/products/ProductPrice";
+import { ProductReviews } from "@/components/products/ProductReviews";
+import { AccessoryBundle } from "@/components/products/AccessoryBundle";
 import { ArrowLeft, CheckCircle2, Headphones, Minus, Plus, ShieldCheck, Truck } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -251,66 +254,12 @@ const getPlainProductName = (product: CatalogProduct) => {
   return description.replace(new RegExp(`^${escapedManufacturer}\\s+`, "i"), "").trim();
 };
 
-const joinHighlights = (highlights: string[], limit = 3) => {
-  const items = highlights.slice(0, limit);
-  if (items.length === 0) {
-    return "";
-  }
-  if (items.length === 1) {
-    return items[0];
-  }
-  if (items.length === 2) {
-    return `${items[0]} and ${items[1]}`;
-  }
-  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
-};
-
-const buildProductIntro = (product: CatalogProduct, highlights: string[]) => {
-  const source = `${safeText(product.description)} ${safeText(product.longDescription)}`;
-  const plainName = getPlainProductName(product);
-  const leadHighlights = joinHighlights(highlights, 3);
-  const withHighlights = leadHighlights ? ` Notable details include ${leadHighlights}.` : "";
-
-  if (/(intercom|monitor|door station|access control|rfid|sip)/i.test(source)) {
-    return `${plainName} is suited to intercom, access, and controlled-entry environments where clear communication and dependable day-to-day use matter.${withHighlights}`;
-  }
-  if (/(printer|scanner|mfp|document)/i.test(source)) {
-    return `${plainName} is a practical fit for document-heavy environments where reliability, workflow fit, and throughput are important.${withHighlights}`;
-  }
-  if (/(router|switch|access point|network|vpn|storage|nas)/i.test(source)) {
-    return `${plainName} is aimed at business networking and infrastructure rollouts where stable performance and straightforward deployment matter.${withHighlights}`;
-  }
-  if (/(display|panel|projector|signage|interactive)/i.test(source)) {
-    return `${plainName} is well suited to commercial AV and visual communication spaces where screen performance and deployment context both matter.${withHighlights}`;
-  }
-
-  return `${plainName} is positioned as a practical option for professional and commercial deployment.${withHighlights}`;
-};
-
 const buildFullDescriptionBlocks = (product: CatalogProduct, highlights: string[]): DescriptionBlock[] => {
   const supplierBlocks = splitSupplierDescriptionBlocks(product.longDescription);
-  if (supplierBlocks.length > 0) {
-    return supplierBlocks;
-  }
-
-  const source = `${safeText(product.description)} ${safeText(product.longDescription)}`;
-  const plainName = getPlainProductName(product);
-  const paragraphs = [buildProductIntro(product, highlights)];
-  const detailLead = joinHighlights(highlights, 4) || "the listed product specification";
-
-  if (/(intercom|monitor|door station|access control|rfid|sip)/i.test(source)) {
-    paragraphs.push(`It suits sites that need a practical balance between visitor communication, internal response, and dependable day-to-day operation. It is easiest to position when the customer is comparing indoor monitoring, door interaction, and rollout simplicity around ${detailLead}.`);
-  } else if (/(printer|scanner|mfp|document)/i.test(source)) {
-    paragraphs.push(`It is best suited to workplaces comparing output speed, workflow fit, and serviceability. It works well where teams want a dependable option built around ${detailLead}.`);
-  } else if (/(router|switch|access point|network|vpn|storage|nas)/i.test(source)) {
-    paragraphs.push(`It fits network and infrastructure projects where capability, rollout clarity, and ongoing reliability are being weighed together. It is easiest to compare when the shortlist is being narrowed by ${detailLead}.`);
-  } else if (/(display|panel|projector|signage|interactive)/i.test(source)) {
-    paragraphs.push(`It suits visual communication and presentation projects where screen format, deployment setting, and user experience all matter. It is easiest to position when customers are comparing options around ${detailLead}.`);
-  } else {
-    paragraphs.push(`It is best positioned as a practical commercial option where customers are evaluating reliability, deployment fit, and value around ${detailLead}.`);
-  }
-
-  return paragraphs.map((text) => ({ type: "paragraph", text }));
+  if (supplierBlocks.length) return supplierBlocks;
+  const details: DescriptionBlock[] = [{ type: "paragraph", text: safeText(product.description) || getPlainProductName(product) }];
+  if (highlights.length) details.push({ type: "list", items: highlights });
+  return details;
 };
 
 const formatMeasurement = (value: number | null | undefined, unit: string) => {
@@ -491,17 +440,13 @@ const getStockSummary = (product: CatalogProduct) => {
 const getDeliverySummary = (product: CatalogProduct) => {
   if (typeof product.stockQuantity === "number" && product.stockQuantity <= 0) {
     const etaDate = safeText(product.etaDate);
-    return etaDate ? `Backorder available from ${etaDate}` : "Delivery timing confirmed once ETA is available";
+    return etaDate ? `Supplier ETA: ${etaDate}. Dispatch is not yet confirmed.` : "Dispatch date not yet confirmed.";
   }
 
-  return "$15 ex GST ($16.50 inc GST) flat-rate shipping for eligible online orders";
+  return product.quoteRequired ? "Request a freight quote before ordering." : "Standard shipping: $16.50 inc GST ($15 ex GST) per order.";
 };
 
 const getSchemaAvailability = (product: CatalogProduct) => {
-  if (/available to order|in stock/i.test(safeText(product.availabilityText))) {
-    return "https://schema.org/InStock";
-  }
-
   return typeof product.stockQuantity === "number" && product.stockQuantity > 0
     ? "https://schema.org/InStock"
     : "https://schema.org/OutOfStock";
@@ -1928,6 +1873,7 @@ const ProductDetail = () => {
                             <div>
                               <p className="font-medium text-foreground">Delivery</p>
                               <p className="mt-1 text-muted-foreground">{getDeliverySummary(product)}</p>
+                              {!product.quoteRequired && (product.stockQuantity ?? 0) > 0 && <DeliveryWindow />}
                             </div>
                           </div>
                           <div className="flex items-start gap-3 rounded-xl border border-border/60 bg-secondary/30 p-3">
@@ -2279,6 +2225,11 @@ const ProductDetail = () => {
                   </div>
                 </div>
 
+                {(product.stockQuantity ?? 0) > 0 && !product.quoteRequired && (
+                  <AccessoryBundle key={product.code} code={product.code} role={session?.role} onAdded={() => setIsInCart(true)} />
+                )}
+
+                <ProductReviews key={product.code + session?.role} code={product.code} role={session?.role} />
                 {similarProducts.length > 0 ? (
                   <section className="rounded-2xl border border-border/50 bg-card p-5 shadow-card md:p-6">
                     <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">

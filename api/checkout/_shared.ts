@@ -146,7 +146,7 @@ export const validateCheckoutPayload = (
     return "No priced items were supplied for checkout.";
   }
 
-  if (items.some((item) => typeof item.qty !== "number" || item.qty <= 0)) {
+  if (items.some((item) => !Number.isSafeInteger(item.qty) || item.qty <= 0)) {
     return "One or more line quantities are invalid.";
   }
 

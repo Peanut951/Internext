@@ -1,6 +1,7 @@
 ﻿import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Layout from "@/components/layout/Layout";
+import { DeliveryWindow } from "@/components/products/DeliveryWindow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -791,6 +792,7 @@ const Checkout = () => {
         const confirmPayload = (await confirmResponse.json()) as {
           message?: string;
           invoicePayment?: boolean;
+          reviewReceipt?: string;
           invoiceMarkedPaid?: boolean;
           paymentStatus?: string;
           currency?: string;
@@ -860,6 +862,11 @@ const Checkout = () => {
         markSessionHandled(checkoutSessionId);
         markFirstOrderCompletedOnDevice();
         clearCheckoutDraft();
+        try {
+          if (confirmPayload.reviewReceipt) {
+            for (const line of order.items) localStorage.setItem("internext-review:" + line.code, confirmPayload.reviewReceipt);
+          }
+        } catch { /* Receipt storage is optional. */ }
         setPaymentStateMessage("Payment received and order recorded. Sending confirmation email...");
         const notificationMessage = await sendOrderNotification(order);
 
@@ -1565,6 +1572,7 @@ const Checkout = () => {
                         <span className="text-foreground">Estimated total</span>
                         <span className="text-foreground">{formatAud(orderTotal)}</span>
                       </p>
+                      {isShippingReady && requiresShipping && !hasStockBlockingItems && !hasUnpricedItems && <DeliveryWindow />}
                       {poaLines > 0 ? (
                         <p className="text-xs text-muted-foreground">{poaLines} POA line(s) excluded from subtotal.</p>
                       ) : null}

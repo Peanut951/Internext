@@ -1,5 +1,6 @@
 import { getGoogleAvailability as getAvailability } from "../shared/google-availability.js";
 import fs from "node:fs";
+import { compatibleProducts } from "./lib/compatible-products.mjs";
 import path from "node:path";
 import { isCurrentFourCProduct } from "../shared/four-c-catalog-freshness.js";
 import { applyCatalogContentOverride } from "../shared/catalog-content-overrides.js";
@@ -1036,5 +1037,6 @@ const xml = [
 ].join("\n");
 
 fs.writeFileSync(outputPath, xml);
+fs.writeFileSync(path.join(dataDir, "compatible-products.json"), JSON.stringify(compatibleProducts(generatedCatalogItems)));
 fs.writeFileSync(path.join(dataDir, "google-feed-ids.json"), JSON.stringify(products.map(product => product.code)));
 console.log(`Generated ${products.length} Google product feed items.`);

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CartReminder } from "@/components/CartReminder";
 import PortalNav from "@/components/auth/PortalNav";
 import { useAuthSession } from "@/hooks/use-auth-session";
 import { CartItem, getCartItems, saveCartItems } from "@/lib/orderManagement";
@@ -42,7 +43,7 @@ const Cart = () => {
     let isActive = true;
     void refreshCartItems(storedItems, session?.role)
       .then((updatedItems) => {
-        if (!isActive) {
+        if (!isActive || JSON.stringify(getCartItems()) !== JSON.stringify(storedItems)) {
           return;
         }
 
@@ -120,7 +121,7 @@ const Cart = () => {
     [items],
   );
   const hasStockBlockingItems = unavailableItems.length > 0 || stockLimitedItems.length > 0;
-  const checkoutPath = session ? "/checkout" : `/login?redirect=${encodeURIComponent("/checkout")}&guest=1`;
+  const checkoutPath = "/checkout";
   const trackProceedToCheckout = () => {
     trackCheckoutStarted({
       value: subtotal,
@@ -156,6 +157,7 @@ const Cart = () => {
           <div className="mb-8">
             <PortalNav />
           </div>
+          <CartReminder key={session?.email} session={session} items={items} onRestore={setAndPersist} />
           {items.length === 0 ? (
             <div className="max-w-3xl bg-card border border-border/60 rounded-2xl p-8 shadow-card text-center">
               <div className="flex justify-center mb-4">

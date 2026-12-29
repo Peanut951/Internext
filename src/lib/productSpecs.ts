@@ -105,7 +105,8 @@ export const extractProductSpecHighlights = (product: CatalogProductLike) => {
   else if (/access point/i.test(source)) ordered.push("Access Point");
   else if (/managed switch/i.test(source)) ordered.push("Managed Switch");
   else if (/gigabit switch/i.test(source)) ordered.push("Gigabit Switch");
-  else if (/switch/i.test(source)) ordered.push("Network Switch");
+  else if (/\bkvm\b/i.test(source)) ordered.push("KVM");
+  else if (/\b(?:network|ethernet|poe|gbe)\s+switch\b/i.test(source)) ordered.push("Network Switch");
   else if (/vpn router/i.test(source)) ordered.push("VPN Router");
   else if (/router/i.test(source)) ordered.push("Router");
   else if (/gateway/i.test(source)) ordered.push("Gateway");
@@ -142,7 +143,7 @@ export const extractProductSpecHighlights = (product: CatalogProductLike) => {
 
   const numericPatterns = [
     /\b\d+(?:\.\d+)?\s?(?:ppm|dpi|nit|nits|gb|tb|mp|fps|hz|w|va)\b/gi,
-    /\b\d+\s?(?:port|ports|user|users|channel|channels)\b/gi,
+    /(?<![\d.])[1-9]\d*[- ]?(?:port|ports|user|users|channel|channels)\b/gi,
     /\b\d+\s?wire\b/gi,
   ];
 

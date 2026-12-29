@@ -1,5 +1,6 @@
 import { readEnv } from "../checkout/_shared.js";
 import {
+  DEFAULT_COMPETITOR_UNDERCUT_PERCENT,
   getCompetitorMinimumAllowedPrice,
   isProtectedCompetitorPricingProduct,
 } from "../../shared/competitor-pricing.js";
@@ -89,6 +90,11 @@ const toActiveAdjustment = (row: ActiveRecommendationRow): ActiveCompetitorAdjus
   }
 
   if (
+    !(Date.parse(expiresAt) > Date.now()) ||
+    !(Date.parse(observedAt) <= Date.now()) ||
+    competitorPriceIncGst >= standardPriceIncGst ||
+    Math.round(recommendedPriceIncGst * 100) !==
+      Math.round((competitorPriceIncGst * (1 - DEFAULT_COMPETITOR_UNDERCUT_PERCENT / 100) + Number.EPSILON) * 100) ||
     recommendedPriceIncGst >= standardPriceIncGst ||
     recommendedPriceIncGst < minimumAllowedPriceIncGst ||
     Math.abs(recommendedPriceIncGst - (competitorPriceIncGst - undercutAmountIncGst)) > 0.001
@@ -136,6 +142,7 @@ export const fetchActiveCompetitorAdjustments = async () => {
     const response = await fetch(
       `${config.supabaseUrl}/rest/v1/${ACTIVE_RECOMMENDATIONS_VIEW}?select=id,product_code,supplier_code,standard_price_inc_gst,minimum_allowed_price_inc_gst,competitor_price_inc_gst,recommended_price_inc_gst,undercut_amount_inc_gst,expires_at,observed_at`,
       {
+        signal: AbortSignal.timeout(2500),
         headers: {
           apikey: config.serviceRoleKey,
           Authorization: `Bearer ${config.serviceRoleKey}`,
@@ -171,11 +178,10 @@ export const applyCompetitorPriceAdjustments = async <T extends CompetitorAdjust
 
   const adjustmentsByKey = new Map<string, ActiveCompetitorAdjustment>();
   for (const adjustment of adjustments) {
-    for (const key of [adjustment.productCode, adjustment.supplierCode].map(normalizeKey).filter(Boolean)) {
-      const current = adjustmentsByKey.get(key);
-      if (!current || adjustment.recommendedPriceIncGst < current.recommendedPriceIncGst) {
-        adjustmentsByKey.set(key, adjustment);
-      }
+    const key = normalizeKey(adjustment.productCode);
+    const current = adjustmentsByKey.get(key);
+    if (!current || adjustment.recommendedPriceIncGst < current.recommendedPriceIncGst) {
+      adjustmentsByKey.set(key, adjustment);
     }
   }
 
@@ -185,10 +191,8 @@ export const applyCompetitorPriceAdjustments = async <T extends CompetitorAdjust
     const currentPrice = toPositiveMoney(product.price);
     if (currentPrice === null) return product;
 
-    const adjustment = [product.code, product.supplierCode]
-      .map(normalizeKey)
-      .map((key) => adjustmentsByKey.get(key))
-      .find(Boolean);
+    // Seller verification and opt-outs are scoped to one storefront SKU.
+    const adjustment = adjustmentsByKey.get(normalizeKey(product.code));
     if (!adjustment) return product;
 
     // A supplier or floor price change invalidates the stored recommendation.
