@@ -2,7 +2,7 @@
   "currency": "AUD",
   "taxInclusive": true,
   "pricingMode": "fixed",
-  "source": "Grandstream advertised price table supplied 2026-08-31",
+  "source": "Grandstream advertised price table supplied 2026-08-31 and local stock sale prices supplied 2026-12-30",
   "prices": [
     { "alloysSku": "GR-GWN7062E", "vendorCode": "GWN7062E", "floorIncGst": 89.79 },
     { "alloysSku": "GR-GWN7062ET", "vendorCode": "GWN7062ET", "floorIncGst": 131.48 },
@@ -73,6 +73,11 @@
     { "alloysSku": "GR-F-MM850-550M-1.25G", "vendorCode": "F-MM850-550M-1.25G", "floorIncGst": 22.45 },
     { "alloysSku": "GR-F-SM1310-20KM-1.25G", "vendorCode": "F-SM1310-20KM-1.25G", "floorIncGst": 22.45 },
     { "alloysSku": "GR-F-MM850-300M-10G", "vendorCode": "F-MM850-300M-10G", "floorIncGst": 35.27 },
-    { "alloysSku": "GR-F-SM1310-10KM-10G", "vendorCode": "F-SM1310-10KM-10G", "floorIncGst": 51.31 }
+    { "alloysSku": "GR-F-SM1310-10KM-10G", "vendorCode": "F-SM1310-10KM-10G", "floorIncGst": 51.31 },
+    { "alloysSku": "IPY-T54W", "vendorCode": "SIP-T54W", "floorIncGst": 275.00 },
+    { "alloysSku": "IPY-W56H", "vendorCode": "W56H", "floorIncGst": 125.00 },
+    { "alloysSku": "IPY-W73H", "vendorCode": "W73H", "floorIncGst": 115.00 },
+    { "alloysSku": "IPS-D865", "vendorCode": "D865", "floorIncGst": 215.00 },
+    { "alloysSku": "IPS-SNOM-PA1-PLUS", "vendorCode": "PA1+", "floorIncGst": 214.17 }
   ]
 }
